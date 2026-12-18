@@ -53,7 +53,7 @@
 
 - [x] 全库敏感信息扫描清理（`03-deprecated.md` / `docs/README.md` 本机路径改上游 URL；私有索引快照 `backup/docs_README_private_20261218.md`）
 - [x] canonical 隐私政策补 **§1.4 Android 权限表 / §六 WebDAV / 附录 B**（最后更新 2026-12-18；非实质变更不 bump 政策版本）；应用内政策权限清单同步修正（与 Manifest 一致）；`PRIVACY.md` 改为上游同步快照
-- [x] `.github/workflows/release.yml`（tag `v*` → tag 派生版本注入 → assembleDebug → Release 双端互链 + 上传 APK）
+- [x] `.github/workflows/release.yml` 已写好（tag `v*` → tag 派生版本注入 → assembleDebug → Release 双端互链 + 上传 APK）；**尚未入库**：gh OAuth token 缺 `workflow` scope 被远端拒绝，文件暂以 `.git/info/exclude` 本地排除，待补授权后提交（见 §五.6）
 - [x] git 初始化首提交 + 远端 `TiebaPura-Android` 建仓推送
 
 ## 五、待办 runbook
@@ -63,7 +63,7 @@
 3. **鸿蒙仓改动推送**（用户 review 后自行 push）：README 平台导航 + 致谢行；`docs/05-release/PRIVACY.md` 三处 Android 补充
 4. ~~公开版 docs 裁剪~~（已完成：索引已公开化，私有版快照在 backup）
 5. ~~隐私政策 Android 章节~~（已完成，不 bump 政策版本）
-6. ~~release workflow（3A）~~（已完成，安卓侧）
+6. **release workflow 入库（待用户操作）**：文件已写好，激活步骤——在自己终端执行 `gh auth refresh -h github.com -s workflow`（浏览器补授权）→ 回到工程执行 `git add -f .github/workflows/release.yml` → `git commit -m "ci: release workflow"` → `git push`；之后 push tag `v*` 即自动构建发布。
 7. **首次同步发布演练 v2.1.0**：按 §六 手册双仓推同 tag → 验证双 Release、版本注入、互链、政策可达
 8. **鸿蒙侧 release workflow**（后置）：鸿蒙仓无 `hvigorw` 包装器且需 DevEco commandline-tools，留待演练时单独配置
 
