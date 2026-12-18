@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色档启动窗底色：必须与 Theme.kt 的 bg(isDark=true) 同值，否则冷启动白闪 -->
+    <color name="bg">#101114</color>
+</resources>

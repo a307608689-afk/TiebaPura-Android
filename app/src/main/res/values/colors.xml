@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 令牌真源在 Theme.kt；此处只服务启动窗/首帧，必须与 Theme.kt 的 bg 同值 -->
+    <color name="bg">#F2F4F7</color>
+</resources>
