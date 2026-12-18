@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Derive version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          MAJOR="$(echo "$TAG" | cut -d. -f1)"
+          MINOR="$(echo "$TAG" | cut -d. -f2)"
+          PATCH="$(echo "$TAG" | cut -d. -f3 | cut -d- -f1)"
+          CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Build debug APK
+        run: >
+          ./gradlew assembleDebug
+          -PTP_VERSION_NAME=${{ steps.ver.outputs.name }}
+          -PTP_VERSION_CODE=${{ steps.ver.outputs.code }}
+          --no-daemon --stacktrace
+
+      - name: Create release and upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          name: v${{ steps.ver.outputs.name }}
+          tag_name: ${{ github.ref_name }}
+          body: |
+            本版本双端同步发布（v${{ steps.ver.outputs.name }}）
+
+            - Android APK：本页附件（debug 签名，可直接安装）
+            - HarmonyOS HAP：https://github.com/a307608689-afk/TiebaPura/releases/tag/${{ github.ref_name }}
+            - 源码：本 tag 即完整对应源码（GPL-3.0）
+          files: |
+            app/build/outputs/apk/debug/*.apk
