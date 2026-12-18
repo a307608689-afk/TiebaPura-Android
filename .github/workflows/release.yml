@@ -48,10 +48,10 @@ jobs:
           name: v${{ steps.ver.outputs.name }}
           tag_name: ${{ github.ref_name }}
           body: |
-            本版本双端同步发布（v${{ steps.ver.outputs.name }}）
+            本版本发布（v${{ steps.ver.outputs.name }}）
 
             - Android APK：本页附件（debug 签名，可直接安装）
-            - HarmonyOS HAP：https://github.com/a307608689-afk/TiebaPura/releases/tag/${{ github.ref_name }}
             - 源码：本 tag 即完整对应源码（GPL-3.0）
+            - 本项目另有 HarmonyOS 端：https://github.com/a307608689-afk/TiebaPura
           files: |
             app/build/outputs/apk/debug/*.apk

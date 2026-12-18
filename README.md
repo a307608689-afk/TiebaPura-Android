@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%20%2F%20API%2026-3DDC84.svg)](#)
 [![Language](https://img.shields.io/badge/Language-Kotlin%20%2F%20Jetpack%20Compose-7F52FF.svg)](#)
 
-**当前状态：开发中**（内部版本 `0.1.0-m0`；首个公开发布版本将与 HarmonyOS 端同步，目标 `v2.1.0`，见 [开源发布流程](docs/05-release/TiebaPura%20开源发布流程（Android%20端）.md)）
+**当前版本：`v2.0.4`** · 2026-12-18 · 与 HarmonyOS 端各自独立更新（版本线互不绑定，见 [开源发布流程](docs/05-release/TiebaPura%20开源发布流程（Android%20端）.md)）
 
 > **⚠️ 非官方声明**
 >
@@ -139,11 +139,11 @@ gradlew.bat assembleDebug        # Windows
 版本单一真源是根目录 `gradle.properties`：
 
 ```properties
-TP_VERSION_CODE=1
-TP_VERSION_NAME=0.1.0-m0
+TP_VERSION_CODE=20004
+TP_VERSION_NAME=2.0.4
 ```
 
-命令行构建时可覆盖：`gradlew assembleRelease -PTP_VERSION_NAME=2.1.0 -PTP_VERSION_CODE=20100`。
+命令行构建时可覆盖：`gradlew assembleRelease -PTP_VERSION_NAME=2.0.4 -PTP_VERSION_CODE=20004`。
 
 ### 签名
 

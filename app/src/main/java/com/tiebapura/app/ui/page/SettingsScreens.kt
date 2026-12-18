@@ -165,7 +165,11 @@ fun SettingsHomeScreen(
         ) { page ->
             when (page) {
                 null -> SettingsListPage(onBack = onBack, onOpen = ::push)
-                "more" -> SettingsMorePage(onBack = ::pop, onReplayOnboarding = onReplayOnboarding)
+                "more" -> SettingsMorePage(
+                    onBack = ::pop,
+                    onOpenOss = { push("oss") },
+                    onReplayOnboarding = onReplayOnboarding,
+                )
                 "usage" -> UsageHabitsPage(onBack = ::pop)
                 "personalized" -> PersonalizedPage(onBack = ::pop, onOpenFont = { push("font") })
                 "font" -> FontSizePage(onBack = ::pop)
@@ -178,6 +182,7 @@ fun SettingsHomeScreen(
                     onExitToTabs = onExitToTabs,
                 )
                 "meme" -> MemeManagerScreen(onBack = ::pop)
+                "oss" -> OssLicensesScreen(onBack = ::pop)
                 else -> SettingsPlaceholderPage("设置", "该页面尚未实现", onBack = ::pop)
             }
         }
@@ -340,7 +345,12 @@ private fun SettingsListPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
 // ---------------------------------------------------------------- 更多
 
 @Composable
-private fun SettingsMorePage(onBack: () -> Unit, onReplayOnboarding: () -> Unit = {}) {
+private fun SettingsMorePage(
+    onBack: () -> Unit,
+    /** 开源致谢 → 开源引用与致谢页（OssLicensesScreen，2026-12-18） */
+    onOpenOss: () -> Unit = {},
+    onReplayOnboarding: () -> Unit = {},
+) {
     val colors = TpTheme.colors
     val context = LocalContext.current
     var diagOn by remember { mutableStateOf(DiagBeacon.enabled) }
@@ -424,6 +434,31 @@ private fun SettingsMorePage(onBack: () -> Unit, onReplayOnboarding: () -> Unit 
                         )
                     }
                     Text("重看", fontSize = fs(14), color = colors.textSecondary)
+                    Icon(TpIcons.Chevron, null, tint = colors.textTertiary, modifier = Modifier.size(18.dp))
+                }
+            }
+            item {
+                // 开源致谢（2026-12-18）：开源引用与致谢页（随包依赖 + 参考项目 + 协议说明；清单同 NOTICE.md / README）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bgCard, RoundedCornerShape(Radius.lg))
+                        .tpClickable(RoundedCornerShape(Radius.lg)) { onOpenOss() }
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                ) {
+                    Icon(TpIcons.Link, null, tint = colors.brand, modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("开源致谢", fontSize = fs(16), fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                        Text(
+                            "本应用的开源协议与所参考的开源项目清单，点击可在浏览器打开仓库",
+                            fontSize = fs(13),
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Icon(TpIcons.Chevron, null, tint = colors.textTertiary, modifier = Modifier.size(18.dp))
                 }
             }

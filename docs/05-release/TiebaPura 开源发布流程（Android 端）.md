@@ -11,10 +11,10 @@
 | 仓库形态 | **方案 C**：鸿蒙仓 `TiebaPura`（保持原名不动）+ 安卓新仓 `TiebaPura-Android`，双仓互链 |
 | 红线 | 鸿蒙仓**不改名**；`docs/05-release/PRIVACY.md` 路径**不动**（已分发链接与商店口径依赖它） |
 | 协议 | GPL-3.0（上游鸿蒙版 GPLv3 + TiebaLite / bdFun 均 GPLv3，链条必须同协议；**不得改宽松协议**） |
-| 版本同步 | 双仓推**同名 tag** `vX.Y.Z`；`versionCode = major×10000 + minor×100 + patch`（v2.1.0 → 20100）；首个公开同步版本目标 **v2.1.0** |
-| 单端 hotfix | 允许 `vX.Y.Z-android.1` 后缀 tag，下次同步版本归一 |
-| 发布模式 | **3A 链接式**：各仓 CI 出本端产物，Release 正文互链对方同 tag 页；跑顺 1~2 版后可升 **3B 交叉上传**（单页双产物，需 fine-grained PAT secret） |
-| 产物 | Android：CI 出 debug 签名 APK（后续可评估 secret 注入 keystore 出 release 签名）；HarmonyOS：unsigned HAP（签名材料永不入库） |
+| 版本线 | **独立更新（2026-12-18 拍板）**：安卓仓自定版本号，`versionCode = major×10000 + minor×100 + patch`（v2.0.4 → 20004）；**不要求与鸿蒙同 tag 同号**，鸿蒙仓按自身节奏演进、互不触发 |
+| 单端 hotfix | 不再需要专门后缀约定：各自版本线内自行 hotfix |
+| 发布模式 | **安卓单仓 Release（仅 APK）**：tag `v*` 触发 CI 构建，Release 正文带鸿蒙仓链接；鸿蒙仓**不建 Release**（HAP 不分发） |
+| 产物 | Android：CI 出 debug 签名 APK（后续可评估 secret 注入 keystore 出 release 签名）；HarmonyOS：**不随 Release 分发**（签名材料永不入库；需要 HAP 时自行本地构建） |
 | 商店 | **不上架**应用商店，仅 GitHub Releases 分发（软著 / 备案 / 政策双源托管等商店项全部不需要） |
 
 ## 二、引用标注规范（硬性）
@@ -55,6 +55,7 @@
 - [x] canonical 隐私政策补 **§1.4 Android 权限表 / §六 WebDAV / 附录 B**（最后更新 2026-12-18；非实质变更不 bump 政策版本）；应用内政策权限清单同步修正（与 Manifest 一致）；`PRIVACY.md` 改为上游同步快照
 - [x] `.github/workflows/release.yml` 已入库（tag `v*` → tag 派生版本注入 → assembleDebug → Release 双端互链 + 上传 APK）；gh token 已补 `workflow` scope（2026-12-18 用户设备码授权），Actions "Release" 工作流已激活
 - [x] git 初始化首提交 + 远端 `TiebaPura-Android` 建仓推送
+- [x] 应用内「开源引用与致谢」页（`OssLicensesScreen`：随包依赖 6 项 / 参考项目 5 项 / GPL 合规说明，与 NOTICE·README 三处同源维护，设置页入口）
 
 ## 五、待办 runbook
 
@@ -64,30 +65,31 @@
 4. ~~公开版 docs 裁剪~~（已完成：索引已公开化，私有版快照在 backup）
 5. ~~隐私政策 Android 章节~~（已完成，不 bump 政策版本）
 6. ~~release workflow 入库~~（已完成 2026-12-18：token 补 `workflow` scope 后随提交入库，Actions 已激活；此后 push tag `v*` 即自动构建发布）
-7. **首次同步发布演练 v2.1.0**：按 §六 手册双仓推同 tag → 验证双 Release、版本注入、互链、政策可达
+7. ~~首次同步发布演练 v2.1.0~~ → **首次发布 v2.0.4**（2026-12-18 执行）：按 §六 手册（单仓）推 tag → 验证 Actions 绿、Release 与 APK 附件、正文鸿蒙链接、版本注入正确
 8. **鸿蒙侧 release workflow**（后置）：鸿蒙仓无 `hvigorw` 包装器且需 DevEco commandline-tools，留待演练时单独配置
 
-## 六、发布操作手册（每个版本照此执行）
+## 六、发布操作手册（每个版本照此执行；独立更新单仓模式）
 
 ```text
-# 1) 定版本（示例 v2.1.0 → versionCode 20100）
-Android：gradle.properties  TP_VERSION_NAME=2.1.0 / TP_VERSION_CODE=20100（或 CI 注入）
-鸿蒙：  AppScope/app.json5  versionName=2.1.0 / versionCode=20100
+# 1) 定版本（示例 v2.0.4 → versionCode 20004）
+gradle.properties：TP_VERSION_NAME=2.0.4 / TP_VERSION_CODE=20004
 
-# 2) 双仓推同名 tag（触发各自 release workflow）
-git -C <android-repo> tag v2.1.0 && git -C <android-repo> push origin v2.1.0
-git -C <harmony-repo> tag v2.1.0 && git -C <harmony-repo> push origin v2.1.0
+# 2) 提交并推 tag（触发 Release workflow）
+git add gradle.properties
+git commit -m "chore(release): 版本号提升至 v2.0.4（versionCode 20004）"
+git push origin main
+git tag v2.0.4 && git push origin v2.0.4
 
-# 3) CI 自动构建并发布 Release；4) 验证双 Release、互链、产物、政策页可达
+# 3) CI 自动构建并发布 Release（APK + 正文鸿蒙链接）；4) 验证 Actions 绿、产物与版本号
 ```
 
-Release 正文模板（双端同款）：
+Release 正文模板（workflow 自动生成）：
 
 ```markdown
-本版本双端同步发布（v2.1.0）
-- Android APK：https://github.com/a307608689-afk/TiebaPura-Android/releases/tag/v2.1.0
-- HarmonyOS HAP：https://github.com/a307608689-afk/TiebaPura/releases/tag/v2.1.0
-- 变更日志：…
+本版本发布（v2.0.4）
+- Android APK：本页附件（debug 签名，可直接安装）
+- 源码：本 tag 即完整对应源码（GPL-3.0）
+- 本项目另有 HarmonyOS 端：https://github.com/a307608689-afk/TiebaPura
 ```
 
 ## 七、关联
