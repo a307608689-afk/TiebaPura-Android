@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.os.Build
+import com.tiebapura.app.BuildConfig
 import com.tiebapura.app.data.SettingsStore
 import com.tiebapura.app.data.auth.AccountSwitcher
 import com.tiebapura.app.data.auth.AuthManager
@@ -380,6 +382,47 @@ private fun SettingsMorePage(
         else -> String.format(java.util.Locale.US, "%.2f MB", n / (1024.0 * 1024.0))
     }
 
+    /** 打开问题反馈：跳 GitHub Issues 新建页，URL 预填设备/版本模板（用户不用手打环境信息），
+     *  标题约束为「[Bug] 」开头提示用户补一句现象；正文预置复现步骤/期望/实际占位。
+     *  打开前 Toast 提示报障三要素（版本 / 复现步骤 / 诊断日志），引导先开诊断日志复现再导出。
+     *  不能直传系统信息给服务端——只把用户可公开的系统版本拼进 URL（不含账号/设备序列号）。 */
+    fun openFeedback() {
+        val ver = runCatching {
+            "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"
+        }.getOrDefault("未知")
+        val model = runCatching { Build.MODEL?.trim().orEmpty() }.getOrDefault("").ifBlank { "未知" }
+        val api = runCatching { Build.VERSION.RELEASE.orEmpty() }.getOrDefault("")
+        val title = "【请简述问题】"
+        val body = """
+            ### 问题描述
+            （发生了什么？哪一步出的问题？）
+
+            ### 复现步骤
+            1. 
+            2. 
+            3. 
+
+            ### 期望结果 / 实际结果
+            期望：
+            实际：
+
+            ### 环境信息（自动填充，无需修改）
+            - 版本：v$ver
+            - 设备：$model（Android $api / API ${Build.VERSION.SDK_INT}）
+
+            ### 诊断日志
+            建议先在「设置 → 更多 → 诊断日志」开启采集，复现问题后导出 JSONL，拖入本 Issue 附件。
+        """.trimIndent()
+        val url = "https://github.com/a307608689-afk/TiebaPura-Android/issues/new" +
+            "?title=" + Uri.encode(title) + "&body=" + Uri.encode(body)
+        toast("报障请附：①应用版本 ②复现步骤 ③诊断日志（设置→更多→诊断日志导出）")
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            toast("浏览器打开失败，请手动访问 GitHub Issues")
+        }
+    }
+
     LaunchedEffect(Unit) {
         refreshDiag()
         crashPending = runCatching { DiagBeacon.readCrashPending() }.getOrDefault("")
@@ -454,6 +497,31 @@ private fun SettingsMorePage(
                         Text("开源致谢", fontSize = fs(16), fontWeight = FontWeight.Medium, color = colors.textPrimary)
                         Text(
                             "本应用的开源协议与所参考的开源项目清单，点击可在浏览器打开仓库",
+                            fontSize = fs(13),
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(TpIcons.Chevron, null, tint = colors.textTertiary, modifier = Modifier.size(18.dp))
+                }
+            }
+            item {
+                // 问题反馈（2026-12-19）：GitHub Issues 新建页（预填设备/版本/复现步骤模板）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bgCard, RoundedCornerShape(Radius.lg))
+                        .tpClickable(RoundedCornerShape(Radius.lg)) { openFeedback() }
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                ) {
+                    Icon(TpIcons.Send, null, tint = colors.brand, modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("问题反馈", fontSize = fs(16), fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                        Text(
+                            "遇到问题或有建议，到 GitHub Issues 提交（自动填入版本与设备信息，可附诊断日志）",
                             fontSize = fs(13),
                             color = colors.textSecondary,
                             maxLines = 2,
