@@ -230,20 +230,26 @@ fun CollectMemeOverlay(
     }
 }
 
-/** 回复须知弹窗（F-133）：封号风险 + 不再提示 + 仍要回复 */
+/**
+ * 风险须知弹窗（F-133）：封号风险 + 不再提示 + 仍要发送。
+ * 默认文案为回复须知；发帖等其它写入口可通过 title / message / confirmLabel 覆盖文案（同一套弹窗与开关）。
+ */
 @Composable
 fun ReplyNoticeOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (dontShowAgain: Boolean) -> Unit,
+    title: String = "回复须知",
+    message: String = "回复内容由贴吧服务端校验。使用第三方客户端高频或异常回复可能触发风控、禁言甚至封号，请勿批量刷帖或发送违规内容。",
+    confirmLabel: String = "仍要回复",
 ) {
     val colors = TpTheme.colors
     var dontShow by remember(visible) { mutableStateOf(false) }
     OverlayScaffold(visible, onDismiss) {
         Column(Modifier.padding(Spacing.xl)) {
-            Text("回复须知", fontSize = fs(17), fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            Text(title, fontSize = fs(17), fontWeight = FontWeight.Bold, color = colors.textPrimary)
             Text(
-                "回复内容由贴吧服务端校验。使用第三方客户端高频或异常回复可能触发风控、禁言甚至封号，请勿批量刷帖或发送违规内容。",
+                message,
                 fontSize = fs(13),
                 color = colors.textSecondary,
                 lineHeight = fs(20),
@@ -270,7 +276,7 @@ fun ReplyNoticeOverlay(
                 Text("不再提示", fontSize = fs(13), color = colors.textSecondary)
             }
             OverlayActionRow(
-                confirmLabel = "仍要回复",
+                confirmLabel = confirmLabel,
                 onCancel = onDismiss,
                 onConfirm = { onConfirm(dontShow) },
             )

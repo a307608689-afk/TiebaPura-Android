@@ -96,6 +96,7 @@ import com.tiebapura.app.ui.theme.BottomBarGap
 import com.tiebapura.app.ui.theme.GlassCapsule
 import com.tiebapura.app.ui.theme.GlassEdge
 import com.tiebapura.app.ui.theme.Radius
+import com.tiebapura.app.ui.theme.ReplyLayoutSwitch
 import com.tiebapura.app.ui.theme.Spacing
 import com.tiebapura.app.ui.theme.TpIcons
 import com.tiebapura.app.ui.theme.TpTheme
@@ -103,6 +104,7 @@ import com.tiebapura.app.ui.theme.fs
 import com.tiebapura.app.ui.theme.immersiveBlockWhenHidden
 import com.tiebapura.app.ui.theme.immersiveChromeSink
 import com.tiebapura.app.ui.theme.immersiveScrollConnection
+import com.tiebapura.app.ui.theme.levelColor
 import com.tiebapura.app.ui.theme.rememberFormFactor
 import com.tiebapura.app.ui.theme.rememberImmersiveRead
 import com.tiebapura.app.ui.theme.rememberMaterialProgress
@@ -185,7 +187,10 @@ fun SubPostDetailScreen(
 
     val listState = rememberLazyStaggeredGridState()
     val progress by rememberMaterialProgress(listState)
-    val cols = form.subPostReplyColumns()
+    ReplyLayoutSwitch.rev // 订阅：个性化页切换「平板帖子回复单列」后已挂载楼中楼即时重组
+    val tabletReplySingle = SettingsStore.tabletReplySingleColumn()
+    val cols = form.subPostReplyColumns(tabletReplySingle)
+    val replySingleActive = form.replySingleColumnActive(tabletReplySingle)
     val split = form.isSplitMode()
     val dockWidth = form.threadDetailDockWidth().dp
     val dockHeight = form.threadDetailDockHeight().dp
@@ -746,10 +751,15 @@ fun SubPostDetailScreen(
                         }
                     }
                     if (split) {
-                        // 横屏分栏（对齐鸿蒙 §17.4）：左栏 420 放父楼层，右栏回复列数按形态分档
+                        // 横屏分栏（对齐鸿蒙 §17.4）：左栏 420 放父楼层，右栏回复列数按形态分档；
+                        // 「平板帖子回复单列」生效：回复区单列 + 左栏改 weight(1f)，与右栏 50/50 平分
                         Row(Modifier.fillMaxSize()) {
                             LazyColumn(
-                                modifier = Modifier.width(420.dp).fillMaxHeight(),
+                                modifier = if (replySingleActive) {
+                                    Modifier.weight(1f).fillMaxHeight()
+                                } else {
+                                    Modifier.width(420.dp).fillMaxHeight()
+                                },
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 8.dp,
@@ -868,26 +878,42 @@ private fun SubPostParentCard(
             .padding(Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 头部结构与楼层卡片一致：头像顶对齐 + 名称/等级/楼主徽章 + 信息行
+        Row(verticalAlignment = Alignment.Top) {
             SubAvatar(parent.authorAvatar, parent.author, 36, parent.authorId)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    parent.author.ifEmpty { "匿名用户" },
-                    fontSize = fs(15),
-                    fontWeight = FontWeight.Medium,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.tpClickable(RoundedCornerShape(4.dp)) {
-                        UserProfileEntry.subPostHandler?.invoke(parent.authorId, parent.author)
-                    },
-                )
-                Text(
-                    "${if (parent.floor > 0) "${parent.floor}楼" else "楼主"} · ${parent.createTime}",
-                    fontSize = fs(11),
-                    color = colors.textTertiary,
-                )
+            Spacer(Modifier.width(Spacing.sm))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        parent.author.ifEmpty { "贴吧用户" },
+                        fontSize = fs(15),
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .tpClickable(RoundedCornerShape(4.dp)) {
+                                UserProfileEntry.subPostHandler?.invoke(parent.authorId, parent.author)
+                            },
+                    )
+                    if (parent.level > 0) SubLevelBadge(parent.level)
+                    if (parent.isAuthor) SubAuthorBadge()
+                }
+                val meta = buildString {
+                    if (parent.createTime.isNotEmpty()) append(parent.createTime)
+                    if (parent.floor > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("第${parent.floor}楼")
+                    }
+                    if (parent.ipLocation.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append("来自${parent.ipLocation}")
+                    }
+                }
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         if (hasVisibleText(parent.fragments, parent.contentText) || parent.images.isEmpty()) {
@@ -925,93 +951,120 @@ private fun SubPostCommentCard(
         val r = cardRect
         onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
     }
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .onGloballyPositioned { cardRect = it.boundsInWindow() }
             .background(colors.bgCard, RoundedCornerShape(Radius.card))
             // 整卡点击 = 回复该条评论（对齐鸿蒙 A2 整卡方案：子组件各自消费点击，不冒泡）
-            .tpClickable(RoundedCornerShape(Radius.card)) { replyWithCardAnchor() },
+            .tpClickable(RoundedCornerShape(Radius.card)) { replyWithCardAnchor() }
+            .padding(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = Spacing.md, end = Spacing.lg, top = Spacing.md, bottom = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(end = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SubAvatar(comment.authorAvatar, comment.author, 32, comment.authorId)
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
+        // 头部结构与楼层卡片一致：头像顶对齐 + 名称/等级/楼主徽章 + 信息行 + 行尾点赞
+        Row(verticalAlignment = Alignment.Top) {
+            SubAvatar(comment.authorAvatar, comment.author, 36, comment.authorId)
+            Spacer(Modifier.width(Spacing.sm))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        comment.author.ifEmpty { "匿名用户" },
-                        fontSize = fs(14),
+                        comment.author.ifEmpty { "贴吧用户" },
+                        fontSize = fs(15),
                         fontWeight = FontWeight.Medium,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.tpClickable(RoundedCornerShape(4.dp)) {
-                            UserProfileEntry.subPostHandler?.invoke(comment.authorId, comment.author)
-                        },
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .tpClickable(RoundedCornerShape(4.dp)) {
+                                UserProfileEntry.subPostHandler?.invoke(comment.authorId, comment.author)
+                            },
                     )
-                    Text(
-                        comment.createTime,
-                        fontSize = fs(11),
-                        color = colors.textTertiary,
-                    )
+                    if (comment.level > 0) SubLevelBadge(comment.level)
+                    if (comment.isAuthor) SubAuthorBadge()
+                }
+                val meta = buildString {
+                    if (comment.createTime.isNotEmpty()) append(comment.createTime)
+                    if (comment.floor > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("楼${comment.floor}")
+                    }
+                }
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
-                RichText(
-                    fragments = comment.fragments,
-                    fallbackText = comment.content.ifEmpty { "（无文字内容）" },
-                    fontSize = 16,
-                    lineHeight = 26,
-                    textColor = colors.textPrimary,
-                    modifier = Modifier.fillMaxWidth(),
-                    onTap = { replyWithCardAnchor() },
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .tpClickable(RoundedCornerShape(18.dp)) { onLike() }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    TpIcons.Heart,
+                    "点赞",
+                    tint = if (comment.isLiked) colors.brand else colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
                 )
-            }
-            if (comment.images.isNotEmpty()) {
-                DetailImageGrid(
-                    images = comment.images,
-                    cellHeight = 120.dp,
-                    host = MorphHost.SUBPOST,
-                    ownerId = "sp_${comment.commentId}",
-                    onImageClick = onImageClick,
+                Text(
+                    "${comment.likeCount}",
+                    fontSize = fs(12),
+                    fontWeight = FontWeight.Medium,
+                    color = if (comment.isLiked) colors.brand else colors.textSecondary,
+                    maxLines = 1,
                 )
             }
         }
-        // 楼中楼点赞按钮：悬浮右上角、不占行内宽度（对齐鸿蒙）
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 4.dp, end = 4.dp)
-                .height(36.dp)
-                .width(56.dp)
-                .tpClickable(RoundedCornerShape(18.dp)) { onLike() },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                TpIcons.Heart,
-                "点赞",
-                tint = if (comment.isLiked) colors.brand else colors.textSecondary,
-                modifier = Modifier.size(18.dp),
+        if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
+            RichText(
+                fragments = comment.fragments,
+                fallbackText = comment.content.ifEmpty { "（无文字内容）" },
+                fontSize = 16,
+                lineHeight = 26,
+                textColor = colors.textPrimary,
+                modifier = Modifier.fillMaxWidth(),
+                onTap = { replyWithCardAnchor() },
             )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                "${comment.likeCount}",
-                fontSize = fs(12),
-                fontWeight = FontWeight.Medium,
-                color = if (comment.isLiked) colors.brand else colors.textSecondary,
-                maxLines = 1,
+        }
+        if (comment.images.isNotEmpty()) {
+            DetailImageGrid(
+                images = comment.images,
+                cellHeight = 120.dp,
+                host = MorphHost.SUBPOST,
+                ownerId = "sp_${comment.commentId}",
+                onImageClick = onImageClick,
             )
         }
     }
+}
+
+@Composable
+private fun SubLevelBadge(level: Int) {
+    Text(
+        "$level",
+        fontSize = fs(10),
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .background(levelColor(level), RoundedCornerShape(Radius.sm))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
+}
+
+@Composable
+private fun SubAuthorBadge() {
+    val colors = TpTheme.colors
+    Text(
+        "楼主",
+        fontSize = fs(10),
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .background(colors.brand, RoundedCornerShape(Radius.sm))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
 }
 
 @Composable

@@ -635,12 +635,15 @@ internal object PreviewBarGuard {
         val c = controller ?: return
         // 显示态必须先复位行为标志（非瞬态），否则 show() 被系统当临时唤出、几秒后自动缩回
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        if (DetailStatusBar.visible) {
-            c.show(WindowInsetsCompat.Type.systemBars())
-        } else {
-            c.show(WindowInsetsCompat.Type.navigationBars())
-        }
+        // C：无条件恢复 systemBars（原按 DetailStatusBar.visible 分支只 show navigationBars → 一旦 visible
+        // 被误记为 false 状态栏永久隐藏）。全 App 唯一 hide(statusBars()) 就在 PreviewSystemBars，
+        // 进入前状态栏必为可见，无需"保持隐藏"分支；导航栏本就未隐藏，多 show 一次幂等无害。
+        c.show(WindowInsetsCompat.Type.systemBars())
         prevLight?.let { c.isAppearanceLightStatusBars = it }
+        // A3：恢复后清空 prevLight，下次进入由 attach() 在 count==0 时重新记录
+        prevLight = null
+        // A2：恢复即复位意图位，避免进程级脏值残留到下一次恢复
+        DetailStatusBar.visible = true
     }
 }
 

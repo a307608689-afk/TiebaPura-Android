@@ -7,9 +7,17 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -51,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -81,6 +91,7 @@ import com.tiebapura.app.ui.component.TpAsyncImage
 import com.tiebapura.app.ui.component.TpBottomBar
 import com.tiebapura.app.ui.theme.Breakpoint
 import com.tiebapura.app.ui.theme.DarkSwitch
+import com.tiebapura.app.ui.theme.Motion
 import com.tiebapura.app.ui.theme.ProgressiveTopBarMaterial
 import com.tiebapura.app.ui.theme.rememberMaterialProgress
 import com.tiebapura.app.ui.theme.Radius
@@ -476,23 +487,18 @@ fun ForumsScreen(
         }
     }
 
-    if (showSort) {
-        OptionSheet(
-            title = "关注吧排序",
-            options = listOf(
-                "名称正序" to "按拼音 A → Z",
-                "名称倒序" to "按拼音 Z → A",
-                "最早关注" to "先关注的排前面",
-                "最新关注" to "后关注的排前面",
-            ),
-            selectedIndex = sortMode,
-            onSelect = { idx ->
-                sortMode = idx
-                SettingsStore.setFollowForumSort(idx)
-            },
-            onDismiss = { showSort = false },
-        )
-    }
+    // 关注吧排序菜单（对齐收藏页 FavSortMenuOverlay / 鸿蒙 ForumSortMenu：顶栏右下锚定下拉，
+    // 宽 210dp、16 圆角 + 阴影 + 分隔线 + Check 勾选；AnimatedVisibility 常驻组合树，开/关均有 150ms 动画）
+    ForumSortMenuOverlay(
+        visible = showSort,
+        sortMode = sortMode,
+        onSelect = { idx ->
+            sortMode = idx
+            SettingsStore.setFollowForumSort(idx)
+            showSort = false
+        },
+        onDismiss = { showSort = false },
+    )
 
     menuTarget?.let { target ->
         val isPinned = target.forumName in pinned
@@ -556,6 +562,78 @@ fun ForumsScreen(
 
     // F-040 一键签到浮层（进度十态 / 结果态；引擎在进程级 scope，收起浮层继续跑）
     SignAllOverlay()
+}
+
+/**
+ * 关注吧排序菜单（四项：名称正序 / 名称倒序 / 最早关注 / 最新关注；锚定顶栏右侧）。
+ * 控件几何与收藏页 FavSortMenuOverlay / 吧主页 LatestSortMenuOverlay 逐项同源
+ * （210dp 宽 / 16dp 圆角 / 10dp 阴影 / 1dp 分隔线 / 项圆角 12dp / 内边距 16dp / Check 图标 14dp）；
+ * 动效 = 150ms 淡入 + scale 0.96→1 / 150ms 淡出；位置 = 顶栏（statusTop + 44dp 行）下 8dp、右 16dp。
+ */
+@Composable
+private fun ForumSortMenuOverlay(
+    visible: Boolean,
+    sortMode: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = TpTheme.colors
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    androidx.activity.compose.BackHandler(enabled = visible) { onDismiss() }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseOut)) +
+            scaleIn(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseOut), initialScale = 0.96f),
+        exit = fadeOut(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseInOut)),
+        modifier = Modifier.fillMaxSize().zIndex(12f),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().tpClickable { onDismiss() })
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = statusTop + 44.dp + 8.dp, end = Spacing.lg)
+                    .width(210.dp)
+                    .shadow(10.dp, RoundedCornerShape(16.dp))
+                    .background(colors.bgElevated, RoundedCornerShape(16.dp))
+                    .border(1.dp, colors.divider, RoundedCornerShape(16.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { }
+                    .padding(vertical = 6.dp),
+            ) {
+                listOf(0 to "名称正序", 1 to "名称倒序", 2 to "最早关注", 3 to "最新关注")
+                    .forEach { (mode, label) ->
+                        val selected = sortMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp)
+                                .tpClickable(RoundedCornerShape(12.dp)) { onSelect(mode) }
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                label,
+                                fontSize = fs(14),
+                                fontWeight = FontWeight.Medium,
+                                color = if (selected) colors.brand else colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    TpIcons.Check,
+                                    null,
+                                    tint = colors.brand,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 /**

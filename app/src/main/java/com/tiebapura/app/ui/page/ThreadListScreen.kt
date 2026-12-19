@@ -6,12 +6,16 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +61,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
@@ -93,10 +98,12 @@ import com.tiebapura.app.data.repository.ThreadListRepository
 import com.tiebapura.app.data.repository.ThreadSort
 import com.tiebapura.app.ui.PageShell
 import com.tiebapura.app.ui.component.OptionSheet
+import com.tiebapura.app.ui.component.ReplyNoticeOverlay
 import com.tiebapura.app.ui.component.TpAsyncImage
 import com.tiebapura.app.ui.component.ThreadCard
 import com.tiebapura.app.ui.theme.BottomShade
 import com.tiebapura.app.ui.theme.GlassCapsule
+import com.tiebapura.app.ui.theme.Motion
 import com.tiebapura.app.ui.theme.GlassEdge
 import com.tiebapura.app.ui.theme.ProgressiveTopBarMaterial
 import com.tiebapura.app.ui.theme.Radius
@@ -199,7 +206,17 @@ fun ThreadListScreen(
     // ---- 会话恢复（按吧隔离）----
     var forum by remember { mutableStateOf(ThreadListSession.forumByName[forumName]) }
     var sortKey by remember {
-        mutableStateOf(ThreadListSession.sortKeyByForum[forumName] ?: defaultSortKey())
+        val restored = ThreadListSession.sortKeyByForum[forumName]
+        val mode = SettingsStore.latestSortMode()
+        mutableStateOf(
+            when (restored) {
+                // 旧会话残留 LATEST/CREATE 时按当前子排序模式归一到对应档（对齐鸿蒙「最新」单档语义）
+                ThreadSort.LATEST.key, ThreadSort.CREATE.key ->
+                    if (mode == 0) ThreadSort.LATEST.key else ThreadSort.CREATE.key
+                null -> defaultSortKey()
+                else -> restored
+            },
+        )
     }
     var signedToday by remember { mutableStateOf(ForumSignStore.loadSignedTodaySet()) }
     var isLiked by remember { mutableStateOf(forum?.isLike?.let { it > 0 } ?: false) }
@@ -215,6 +232,12 @@ fun ThreadListScreen(
     // 顶栏「更多」面板 + 跳官方吧主页确认弹窗
     var showMore by remember { mutableStateOf(false) }
     var showJump by remember { mutableStateOf(false) }
+    // 发帖风险须知弹窗（对齐回复须知：点加号先弹，复用 replyNoticeOff 开关）
+    var showComposeNotice by remember { mutableStateOf(false) }
+    // 「最新」档子排序模式（全局持久化，对齐鸿蒙 latestSortMode）：0 = 按回复时间 / 1 = 按发帖时间（缺省）
+    var latestSortMode by remember { mutableStateOf(SettingsStore.latestSortMode()) }
+    // ⇅ 排序菜单显隐（对齐鸿蒙 showLatestSortMenu：点选即关）
+    var showLatestSortMenu by remember { mutableStateOf(false) }
     // 每档 grid state map（吧头联动读当前档滚动偏移）
     val gridStates = remember { HashMap<String, androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState>() }
     val density = LocalDensity.current
@@ -430,7 +453,10 @@ fun ThreadListScreen(
                 if (replace && page <= 1 && !warmedUp) {
                     warmedUp = true
                     scope.launch {
-                        listOf(ThreadSort.LATEST, ThreadSort.CREATE, ThreadSort.GOOD)
+                        listOf(
+                            if (latestSortMode == 0) ThreadSort.LATEST else ThreadSort.CREATE,
+                            ThreadSort.GOOD,
+                        )
                             .filter { it.key != sort.key }
                             .forEach { s ->
                                 if (ThreadListSession.itemsByForumSort[sk(s.key)] == null) {
@@ -458,6 +484,14 @@ fun ThreadListScreen(
             }
         }
     }
+
+    /** 「最新」档子排序标签（顶栏钮无障碍 / toast 共用，对齐鸿蒙 latestSortLabel） */
+    fun latestSortLabel(mode: Int = latestSortMode): String =
+        if (mode == 0) "按回复时间排序" else "按发帖时间排序"
+
+    /** 当前「最新」档对应的 ThreadSort（子模式 0 → LATEST / 1 → CREATE） */
+    fun effectiveLatestSort(mode: Int = latestSortMode): ThreadSort =
+        if (mode == 0) ThreadSort.LATEST else ThreadSort.CREATE
 
     fun switchSort(key: String) {
         if (key == sortKey) {
@@ -488,6 +522,16 @@ fun ThreadListScreen(
         if (ThreadListSession.itemsByForumSort[sk(key)] == null) {
             load(ThreadSort.fromKey(key), 1, replace = true)
         }
+    }
+
+    /** 子排序点选（对齐鸿蒙 applyLatestSort）：关菜单 → 相同直接返回 → 持久化 + toast + 切到对应排序 */
+    fun applyLatestSort(mode: Int) {
+        showLatestSortMenu = false
+        if (latestSortMode == mode) return
+        latestSortMode = mode
+        SettingsStore.setLatestSortMode(mode)
+        Toast.makeText(context, "已切换为${latestSortLabel(mode)}", Toast.LENGTH_SHORT).show()
+        switchSort(effectiveLatestSort(mode).key)
     }
 
     LaunchedEffect(Unit) {
@@ -675,7 +719,7 @@ fun ThreadListScreen(
     var threadAtTop by remember { mutableStateOf(true) }
     val immersiveUi = rememberImmersiveRead(
         enabled = SettingsStore.immersiveReadExtra(),
-        locked = searchMode || showMore || showJump || showGoodHint,
+        locked = searchMode || showMore || showJump || showGoodHint || showLatestSortMenu || showComposeNotice,
         resetKey = Triple(forumName, sortKey, searchMode),
         atTop = { threadAtTop },
     )
@@ -775,7 +819,7 @@ fun ThreadListScreen(
                             BottomPill(
                                 "最新",
                                 selected = sortKey == ThreadSort.LATEST.key || sortKey == ThreadSort.CREATE.key,
-                                onClick = { switchSort(ThreadSort.LATEST.key) },
+                                onClick = { switchSort(effectiveLatestSort().key) },
                             )
                             // F-055/070：长按 350ms 静默进精选分类页（外层 Box 判定）；首次点「精选」弹一次性提示
                             BottomPill(
@@ -793,12 +837,19 @@ fun ThreadListScreen(
                         }
                     }
                     // 加号圆钮：与胶囊分离并排、同一玻璃材质（发帖入口）
+                    // 发帖风险须知（对齐回复入口）：未登录 toast；已关提醒直进发帖页，否则先弹须知
                     GlassCapsule(
                         backdrop = bd,
                         modifier = Modifier
                             .size(56.dp)
                             .tpClickable(CircleShape) {
-                                onCompose(forumName, forum?.id?.toString().orEmpty())
+                                if (!AuthManager.isLoggedIn) {
+                                    Toast.makeText(context, "请先登录贴吧账号", Toast.LENGTH_SHORT).show()
+                                } else if (SettingsStore.replyNoticeOff()) {
+                                    onCompose(forumName, forum?.id?.toString().orEmpty())
+                                } else {
+                                    showComposeNotice = true
+                                }
                             },
                         edge = GlassEdge.Highlight,
                     ) {
@@ -929,20 +980,12 @@ fun ThreadListScreen(
                     ) {
                         RoundBtn(TpIcons.Back, onClick = { onBack() }, desc = "返回")
                         Spacer(Modifier.weight(1f))
-                        // ⇅ 子排序钮（F-053）：仅「最新」档显示（上游同款，顶栏位）
+                        // ⇅ 子排序钮（F-053）：仅「最新」档显示；点击弹出排序菜单（对齐鸿蒙 showLatestSortMenu）
                         if (sortKey == ThreadSort.LATEST.key || sortKey == ThreadSort.CREATE.key) {
                             RoundBtn(
                                 TpIcons.Sort,
-                                onClick = {
-                                    switchSort(
-                                        if (sortKey == ThreadSort.CREATE.key) {
-                                            ThreadSort.LATEST.key
-                                        } else {
-                                            ThreadSort.CREATE.key
-                                        },
-                                    )
-                                },
-                                desc = "切换时间/回复排序",
+                                onClick = { showLatestSortMenu = true },
+                                desc = "最新排序方式：${latestSortLabel()}",
                             )
                         }
                         RoundBtn(TpIcons.Search, onClick = { searchMode = true }, desc = "搜索吧内帖子")
@@ -1038,7 +1081,7 @@ fun ThreadListScreen(
                     onLoadMore = { sort, page ->
                         load(sort, page, replace = false)
                     },
-                    onSwipeSort = { dir -> switchSort(shiftSortKey(sortKey, dir)) },
+                    onSwipeSort = { dir -> switchSort(shiftSortKey(sortKey, dir, latestSortMode)) },
                     currentKey = "$forumName|$sortKey",
                     headerShiftX = -contentShift,
                     contentAlpha = p,
@@ -1169,17 +1212,112 @@ fun ThreadListScreen(
             }
         }
     }
+
+    // 发帖风险须知弹窗（复用回复须知组件与 replyNoticeOff 开关：勾「不再提示」同步关闭设置项）
+    ReplyNoticeOverlay(
+        visible = showComposeNotice,
+        onDismiss = { showComposeNotice = false },
+        onConfirm = { dontShow ->
+            showComposeNotice = false
+            if (dontShow) SettingsStore.setReplyNoticeOff(true)
+            onCompose(forumName, forum?.id?.toString().orEmpty())
+        },
+        title = "发帖须知",
+        message = "发帖内容由贴吧服务端校验。使用第三方客户端高频或异常发帖可能触发风控、禁言甚至封号，请勿批量刷帖或发送违规内容。",
+        confirmLabel = "仍要发帖",
+    )
+
+    // 「最新」档排序菜单（对齐收藏页 FavSortMenuOverlay / 鸿蒙 LatestSortMenuContent：顶栏右下弹出，
+    // 宽 210dp、16 圆角 + 阴影 + 分隔线 + ✓ 勾选；AnimatedVisibility 常驻组合树，开/关都有 150ms 淡入缩放动画）
+    LatestSortMenuOverlay(
+        visible = showLatestSortMenu,
+        latestSortMode = latestSortMode,
+        menuTopPadding = statusTop + 44.dp + 8.dp,
+        onSelect = { mode -> applyLatestSort(mode) },
+        onDismiss = { showLatestSortMenu = false },
+    )
+}
+
+/**
+ * 「最新」档排序菜单（两项：按回复时间排序 / 按发帖时间排序；锚定顶栏右侧）。
+ * 控件几何与收藏页 FavSortMenuOverlay 逐项同源（210dp 宽 / 16dp 圆角 / 10dp 阴影 / 1dp 分隔线 /
+ * 项圆角 12dp / 内边距 16dp / Check 图标 14dp）；动效 = 150ms 淡入 + scale 0.96→1 / 150ms 淡出。
+ */
+@Composable
+private fun LatestSortMenuOverlay(
+    visible: Boolean,
+    latestSortMode: Int,
+    menuTopPadding: androidx.compose.ui.unit.Dp,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = TpTheme.colors
+    androidx.activity.compose.BackHandler(enabled = visible) { onDismiss() }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseOut)) +
+            scaleIn(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseOut), initialScale = 0.96f),
+        exit = fadeOut(tween(Motion.FADE_MINOR_MS, easing = Motion.EaseInOut)),
+        modifier = Modifier.fillMaxSize().zIndex(12f),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().tpClickable { onDismiss() })
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = menuTopPadding, end = Spacing.lg)
+                    .width(210.dp)
+                    .shadow(10.dp, RoundedCornerShape(16.dp))
+                    .background(colors.bgElevated, RoundedCornerShape(16.dp))
+                    .border(1.dp, colors.divider, RoundedCornerShape(16.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { }
+                    .padding(vertical = 6.dp),
+            ) {
+                listOf(0 to "按回复时间排序", 1 to "按发帖时间排序").forEach { (mode, label) ->
+                    val selected = latestSortMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                            .tpClickable(RoundedCornerShape(12.dp)) { onSelect(mode) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            label,
+                            fontSize = fs(14),
+                            fontWeight = FontWeight.Medium,
+                            color = if (selected) colors.brand else colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            androidx.compose.material3.Icon(
+                                TpIcons.Check,
+                                null,
+                                tint = colors.brand,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** 渐显带进度代理：由当前档的 SortGrid 回写（单一来源） */
 private val topBarProgress = androidx.compose.runtime.mutableStateOf(0f)
 
-/** 档位序偏移：hot(0) → latest(1) → create(2) → good(3)，左右滑与动画方向共用 */
-private fun shiftSortKey(current: String, dir: Int): String {
-    val order = listOf(ThreadSort.HOT, ThreadSort.LATEST, ThreadSort.CREATE, ThreadSort.GOOD)
-    val idx = order.indexOfFirst { it.key == current }.coerceAtLeast(0)
+/** 档位序偏移：hot(0) → 最新(1，按子模式映射 LATEST/CREATE) → 精选(2)，左右滑与动画方向共用 */
+private fun shiftSortKey(current: String, dir: Int, latestMode: Int): String {
+    val latestKey = if (latestMode == 0) ThreadSort.LATEST.key else ThreadSort.CREATE.key
+    val order = listOf(ThreadSort.HOT.key, latestKey, ThreadSort.GOOD.key)
+    val idx = order.indexOfFirst { it == current }.coerceAtLeast(0)
     val next = (idx + dir).coerceIn(0, order.size - 1)
-    return order[next].key
+    return order[next]
 }
 
 /**
@@ -1485,9 +1623,13 @@ object ThreadListPrefetch {
         }
     }
 }
-/** 「吧主页默认进入界面」（F-063）：0 热门（缺省）/ 1 最新（使用习惯设置） */
+/** 「吧主页默认进入界面」（F-063）：0 热门（缺省）/ 1 最新（使用习惯设置）；最新档按其子排序模式映射 */
 private fun defaultSortKey(): String =
-    if (SettingsStore.forumDefaultSort() == 1) ThreadSort.LATEST.key else ThreadSort.HOT.key
+    if (SettingsStore.forumDefaultSort() == 1) {
+        if (SettingsStore.latestSortMode() == 0) ThreadSort.LATEST.key else ThreadSort.CREATE.key
+    } else {
+        ThreadSort.HOT.key
+    }
 
 /**
  * 置顶合并卡（对齐上游 `PinnedThreadItem` + 合并卡形态）：

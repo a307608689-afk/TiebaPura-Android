@@ -138,6 +138,19 @@ fun rememberFontScale(): Float {
     return FONT_LEVEL_SCALES[lv]
 }
 
+/**
+ * 「平板帖子回复单列」开关的响应式版本号：设置页切换时自增，
+ * 已挂载的帖子详情 / 楼中楼详情重组重读 SettingsStore（设置路由是覆盖层，详情页仍在组合中）。
+ */
+object ReplyLayoutSwitch {
+    var rev by mutableIntStateOf(0)
+
+    fun apply(enabled: Boolean) {
+        SettingsStore.setTabletReplySingleColumn(enabled)
+        rev++
+    }
+}
+
 /** 令牌访问器：`TpTheme.colors.bg` */
 object TpTheme {
     val colors: TpColors

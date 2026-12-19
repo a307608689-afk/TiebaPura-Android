@@ -13,12 +13,13 @@ import androidx.compose.runtime.setValue
  * 规则：
  * - [stableTopPx] 只记录 `statusBarsIgnoringVisibility` 的稳定值（> 1dp 阈值，挡住动画中间值），并持续记忆化；
  * - 预览/图墙打开时 [freeze]，页面顶栏/正文让位全程消费冻结值；关闭动画结束后 [unfreeze]；
- * - [visible] 记录进预览前的真实显隐，关闭时按它恢复系统栏（可见 → systemBars，隐藏 → 仅 navigationBars）；
+ * - [visible] 记录进预览前的真实显隐（历史字段）；恢复时已改为无条件恢复 systemBars（见 PreviewBarGuard.restoreNow），
+ *   [unfreeze] 会把该位复位为 true，避免脏值残留到下一次恢复；
  * - 恢复前必须把 `systemBarsBehavior` 复位为 `BEHAVIOR_DEFAULT`，否则 `show()` 被系统当临时唤出、几秒后自动缩回。
  */
 object DetailStatusBar {
 
-    /** 进预览/图墙前的真实状态栏显隐 */
+    /** 进预览/图墙前的真实状态栏显隐（仅作记录；恢复不再按它分支，退出时会被复位为 true） */
     var visible: Boolean = true
 
     /** 稳定状态栏高度（px），仅记录 > 阈值 的值 */
@@ -41,5 +42,7 @@ object DetailStatusBar {
 
     fun unfreeze() {
         frozenTopPx = null
+        // A2：解冻即复位"进入前显隐"意图位，避免残留 false 污染后续流程
+        visible = true
     }
 }

@@ -130,7 +130,11 @@ fun ThreadCard(
             .fillMaxWidth()
             .pressPrefetch(onPressPrefetch)
             .background(colors.bgCard, RoundedCornerShape(Radius.card))
-            .tpClickableCard { onClick() }
+            .tpClickableCard {
+                // 快速轻点（<60ms）按下预取会被取消：点击时补一次预取兜底（内存/在途去重，不重复请求）
+                onPressPrefetch?.invoke()
+                onClick()
+            }
             .padding(Spacing.lg),
     ) {
         // 头：头像 + 昵称 + 吧名 + 时间

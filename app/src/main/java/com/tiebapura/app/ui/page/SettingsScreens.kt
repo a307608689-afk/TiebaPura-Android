@@ -94,6 +94,7 @@ import com.tiebapura.app.ui.theme.FONT_LEVEL_SCALES
 import com.tiebapura.app.ui.theme.FontSizeSwitch
 import com.tiebapura.app.ui.theme.Motion
 import com.tiebapura.app.ui.theme.Radius
+import com.tiebapura.app.ui.theme.ReplyLayoutSwitch
 import com.tiebapura.app.ui.theme.Spacing
 import com.tiebapura.app.ui.theme.TpIcons
 import com.tiebapura.app.ui.theme.TpTheme
@@ -710,8 +711,8 @@ private fun UsageHabitsPage(onBack: () -> Unit) {
             item {
                 SettingsCard {
                     SettingsSwitchRow(
-                        title = "回复风险提醒",
-                        subtitle = "每次点「回复」时先弹第三方协议封号风险提醒",
+                        title = "回复/发帖风险提醒",
+                        subtitle = "每次点「回复」或「发帖」时先弹第三方协议封号风险提醒",
                         checked = !noticeOff,
                         icon = TpIcons.Shield,
                     ) { on ->
@@ -784,6 +785,8 @@ private fun PersonalizedPage(onBack: () -> Unit, onOpenFont: () -> Unit) {
     var columnMode by remember { mutableIntStateOf(SettingsStore.columnMode()) }
     var immersive by remember { mutableStateOf(SettingsStore.immersiveRead()) }
     var immersiveExtra by remember { mutableStateOf(SettingsStore.immersiveReadExtra()) }
+    var tabletReplySingle by remember { mutableStateOf(SettingsStore.tabletReplySingleColumn()) }
+    val form = rememberFormFactor()
     var showColumn by remember { mutableStateOf(false) }
 
     // 手动深色：触动即自动关闭「跟随系统」（双开关互斥）
@@ -913,6 +916,30 @@ private fun PersonalizedPage(onBack: () -> Unit, onOpenFont: () -> Unit) {
                         SettingsStore.setImmersiveReadExtra(immersiveExtra)
                     },
                 )
+            }
+            // 7. 平板帖子回复单列（仅平板 / 折叠屏显示；折叠展开态生效）
+            if (form.isWideFormDevice) {
+                item {
+                    PersonalizedRow(
+                        leading = { Icon(TpIcons.Sort, null, tint = colors.textPrimary, modifier = Modifier.size(22.dp)) },
+                        title = "平板帖子回复单列",
+                        subtitle = "打开后，平板与折叠屏展开时帖子回复区变为单列；横屏分栏时主楼与回复区各占一半",
+                        trailing = {
+                            Switch(
+                                checked = tabletReplySingle,
+                                onCheckedChange = { v ->
+                                    tabletReplySingle = v
+                                    ReplyLayoutSwitch.apply(v)
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.brand),
+                            )
+                        },
+                        onClick = {
+                            tabletReplySingle = !tabletReplySingle
+                            ReplyLayoutSwitch.apply(tabletReplySingle)
+                        },
+                    )
+                }
             }
             item { Spacer(Modifier.height(Spacing.xl)) }
         }

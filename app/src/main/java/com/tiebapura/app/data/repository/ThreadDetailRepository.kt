@@ -133,7 +133,10 @@ class ThreadDetailRepository {
                 "Referer" to "https://tieba.baidu.com/",
             ),
         )
-        val decoded = TiebaProtoDecoder.decodePbPageResponse(bytes)
+        // 解码（含 protobuf 解析）放后台线程：调用方多在 Main 调度，避免拖慢进帖首帧
+        val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            TiebaProtoDecoder.decodePbPageResponse(bytes)
+        }
         val error = decoded.error
         if (error != null && error.errorCode != 0) {
             throw IllegalStateException(
@@ -164,7 +167,10 @@ class ThreadDetailRepository {
             commentRn = commentRn,
             commentSortType = commentSortType,
         )
-        return DetailContentMapper.mapThreadDetail(raw, tid, page, sortType, seeLz)
+        // 映射到展示模型放 Default 线程：冷启动无预取时该路径在 Main 调度上执行
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            DetailContentMapper.mapThreadDetail(raw, tid, page, sortType, seeLz)
+        }
     }
 
     /** 合流版首屏/翻页：同参预取在途时直接等它 */
@@ -186,8 +192,11 @@ class ThreadDetailRepository {
         }
         val result = fetchThreadDetailNetwork(tid, page, sortType, seeLz, forumId, commentRn, commentSortType)
         if (page == 1 && sortType == 0 && !seeLz) {
-            putMemory(cacheKey(tid, sortType, seeLz), result, prefetched = false)
-            saveDisk(tid, sortType, seeLz, result)
+            // 写内存/磁盘（整帖 JSON 序列化 + SharedPreferences 写入）放 IO 线程，不阻塞调用方
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                putMemory(cacheKey(tid, sortType, seeLz), result, prefetched = false)
+                saveDisk(tid, sortType, seeLz, result)
+            }
         }
         return result
     }

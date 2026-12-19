@@ -81,6 +81,13 @@ data class FormFactor(
     val isWideFormDevice: Boolean
         get() = isTabletOr2in1 || isFoldable || isWideBarDevice
 
+    /**
+     * 「平板帖子回复单列」开关的生效设备范围：平板 / 2in1 + 折叠屏展开态。
+     * 阔直屏（含 Pura X / Pura X Max，其 `isWideBarDevice` 为 true）与手机不在范围内。
+     */
+    val isTabletOrFoldExpanded: Boolean
+        get() = isTabletOr2in1 || (isFoldable && isFoldableExpanded) || isLargeFoldDevice
+
     /** 阔直屏竖屏全屏白名单：窗口宽 ≈ 屏幕短边（容差 24vp），用于越过 `<600` 闸门 */
     val isWideBarFullscreen: Boolean
         get() = isWideBarDevice && screenShortSideDp > 0f &&
@@ -117,9 +124,11 @@ data class FormFactor(
     /**
      * ThreadDetail 回复区列数（对齐鸿蒙 `ThreadDetail.replyColumns()` 最新源码）：
      * 手机/窄窗 1；阔折叠 2；阔直屏 1；大折叠 2；平板恒 2（横竖屏均 2）。
+     * `tabletReplySingle` = 个性化「平板帖子回复单列」开启：平板 / 折叠展开态强制 1 列（其余形态不受影响）。
      */
-    fun threadDetailReplyColumns(): Int {
+    fun threadDetailReplyColumns(tabletReplySingle: Boolean = false): Int {
         if (isNarrowWindow()) return 1
+        if (tabletReplySingle && isTabletOrFoldExpanded) return 1
         if (isPuraXMaxDevice) return 2
         if (isWideBarDevice) return 1
         if (isLargeFoldDevice) return 2
@@ -131,9 +140,11 @@ data class FormFactor(
     /**
      * SubPostDetail 回复区列数（对齐鸿蒙 `SubPostDetail.replyColumns()` 最新源码）：
      * 手机/窄窗 1；阔直屏 1；大折叠 1；阔折叠 1（落 `isWideBarDevice`）；平板 竖 2 / 横 3。
+     * `tabletReplySingle` 开启：平板 / 折叠展开态强制 1 列（其余形态不受影响）。
      */
-    fun subPostReplyColumns(): Int {
+    fun subPostReplyColumns(tabletReplySingle: Boolean = false): Int {
         if (isNarrowWindow()) return 1
+        if (tabletReplySingle && isTabletOrFoldExpanded) return 1
         if (isWideBarDevice) return 1
         if (isLargeFoldDevice) return 1
         if (!isWideFormDevice) return 1
@@ -145,9 +156,17 @@ data class FormFactor(
     fun isSplitMode(): Boolean =
         isWideFormDevice && windowWidthDp >= Breakpoint.SM && isLandscape
 
-    /** ThreadDetail 分栏左栏宽 = 屏宽/3（未就绪回退 420） */
-    fun threadDetailSplitMainWidth(): Int =
-        if (windowWidthDp > 0) (windowWidthDp / 3f).roundToInt() else 420
+    /** 「平板帖子回复单列」生效：设备在范围内 + 开关开启（非横屏窄窗仍走各列数函数首行闸门） */
+    fun replySingleColumnActive(tabletReplySingle: Boolean): Boolean =
+        tabletReplySingle && isTabletOrFoldExpanded && !isNarrowWindow()
+
+    /** ThreadDetail 分栏左栏宽 = 屏宽/3（未就绪回退 420）；「回复单列」生效时主楼/回复区 50/50 */
+    fun threadDetailSplitMainWidth(tabletReplySingle: Boolean = false): Int = when {
+        replySingleColumnActive(tabletReplySingle) ->
+            if (windowWidthDp > 0) (windowWidthDp / 2f).roundToInt() else 420
+        windowWidthDp > 0 -> (windowWidthDp / 3f).roundToInt()
+        else -> 420
+    }
 
     /** ThreadDetail 宫格单格高：大折叠 / 阔折叠 72，其余 120 */
     fun threadDetailGridCellHeight(): Int =

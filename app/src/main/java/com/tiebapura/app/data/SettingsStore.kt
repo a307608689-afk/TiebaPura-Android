@@ -42,6 +42,10 @@ object SettingsStore {
     private const val KEY_FOLLOW_SORT = "follow_forum_sort"
     private const val KEY_PINNED_FORUMS = "pin_follow_forum"
     private const val KEY_HINT_GOOD_LP = "hint_good_longpress"
+    /** 「最新」档子排序模式：0 = 按回复时间 / 1 = 按发帖时间（鸿蒙 CACHE_KEY.LATEST_SORT_MODE 同名） */
+    private const val KEY_LATEST_SORT_MODE = "tieba_latest_sort_mode"
+    /** 平板/折叠展开「帖子回复单列」（个性化页，默认关；开：回复区单列 + 横屏分栏五五开） */
+    private const val KEY_TABLET_REPLY_SINGLE = "tablet_reply_single_column"
 
     // ---- B0 旧键（仅迁移用） ----
     private const val LEGACY_DIAG_ENABLED = "diag_log_enabled"
@@ -187,6 +191,18 @@ object SettingsStore {
     fun goodLongpressHintShown(): Boolean = p()?.getBoolean(KEY_HINT_GOOD_LP, false) ?: false
     fun setGoodLongpressHintShown() = p()?.edit()?.putBoolean(KEY_HINT_GOOD_LP, true)?.apply()
 
+    /**
+     * 吧主页「最新」档子排序模式（全局档，对齐鸿蒙 latestSortMode）：
+     * 0 = 按回复时间排序（sort_type 0）/ 1 = 按发帖时间排序（sort_type 1，缺省零回归）。
+     * 仅「最新」档生效；热门 / 精选不读本值。
+     */
+    fun latestSortMode(): Int = p()?.getInt(KEY_LATEST_SORT_MODE, 1) ?: 1
+    fun setLatestSortMode(mode: Int) {
+        val v = if (mode == 0) 0 else 1
+        p()?.edit()?.putInt(KEY_LATEST_SORT_MODE, v)?.apply()
+        diagUiSet("latestSortMode", v)
+    }
+
     /** 帖子沉浸式阅读：鸿蒙默认**关**（缺省 null → false，老用户升级零行为变化） */
     fun immersiveRead(): Boolean = p()?.getBoolean(KEY_IMMERSIVE_READ, false) ?: false
     fun setImmersiveRead(v: Boolean) {
@@ -198,6 +214,19 @@ object SettingsStore {
     fun setImmersiveReadExtra(v: Boolean) {
         p()?.edit()?.putBoolean(KEY_IMMERSIVE_READ_EXTRA, v)?.apply()
         diagUiSet("immersiveReadExtra", if (v) 1 else 0)
+    }
+
+    /**
+     * 平板 / 折叠展开「帖子回复单列」开关：默认**关**（老用户零行为变化）。
+     * 开启后（仅平板/2in1 与折叠屏展开态生效，阔直屏与手机不受影响）：
+     * - 竖屏（含不分栏时的展开态）：帖子详情 / 楼中楼详情的回复区单列；
+     * - 横屏分栏：回复区单列，且主楼与回复区 50/50 平分。
+     * 状态变更经 ui/theme/Theme.kt 的 ReplyLayoutSwitch.rev 驱动已挂载页面即时重组。
+     */
+    fun tabletReplySingleColumn(): Boolean = p()?.getBoolean(KEY_TABLET_REPLY_SINGLE, false) ?: false
+    fun setTabletReplySingleColumn(v: Boolean) {
+        p()?.edit()?.putBoolean(KEY_TABLET_REPLY_SINGLE, v)?.apply()
+        diagUiSet("tabletReplySingleColumn", if (v) 1 else 0)
     }
 
     /** 字号档位 0..5（对应 0.85 / 0.95 / 1.00 / 1.10 / 1.20 / 1.35） */

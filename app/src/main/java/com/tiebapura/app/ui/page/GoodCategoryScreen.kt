@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -116,8 +115,10 @@ fun GoodCategoryScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var listVersion by remember { mutableStateOf(0) }
-    // 列表滚动状态提前声明（switchCategory 同分类重复点击 = 回顶要用）
-    val gridState = rememberLazyStaggeredGridState()
+    // 当前可见分类的滚动状态（供顶栏渐显带 progress 与重复点当前分类回顶使用）。
+    // 各分类列表状态在 AnimatedContent 内容里按 cid 各自新建：切换分类 = 新列表从顶部开始（回顶），
+    // 且转场期间新旧两棵列表不会共用同一个 state。
+    var activeGridState by remember { mutableStateOf(LazyStaggeredGridState()) }
 
     fun sk(cid: Int) = "$forumName|$cid"
 
@@ -153,7 +154,7 @@ fun GoodCategoryScreen(
     fun switchCategory(cid: Int) {
         if (cid == selectedCid) {
             // 重复点当前分类胶囊（对齐鸿蒙 GoodCategoryPage.selectCategory 同 cid）：只回顶，不刷新
-            scope.launch { runCatching { gridState.animateScrollToItem(0) } }
+            scope.launch { runCatching { activeGridState.animateScrollToItem(0) } }
             return
         }
         selectedCid = cid
@@ -171,7 +172,7 @@ fun GoodCategoryScreen(
     }
 
     // 渐显带进度（PageShell + ProgressiveTopBarMaterial：模糊渐隐栏与首页/吧主页同构）
-    val progress by rememberMaterialProgress(gridState)
+    val progress by rememberMaterialProgress(activeGridState)
 
     PageShell(
         progress = progress,
@@ -251,6 +252,9 @@ fun GoodCategoryScreen(
                 label = "goodCategorySwitch",
                 modifier = Modifier.fillMaxSize(),
             ) { cid ->
+                // 每个分类各自独立的滚动状态（AnimatedContent 按 cid 分组，切换分类即新 state 从顶开始）
+                val gridState = remember(cid) { LazyStaggeredGridState() }
+                LaunchedEffect(cid) { activeGridState = gridState }
                 val list = remember(cid, listVersion) {
                     GoodCategorySession.itemsByForumCid[sk(cid)] ?: emptyList()
                 }
@@ -300,6 +304,12 @@ fun GoodCategoryScreen(
                             ThreadCard(
                                 thread = thread,
                                 cardWidthDp = cardWidthDp,
+                                onPressPrefetch = {
+                                    com.tiebapura.app.data.repository.ThreadDetailRepository.shared.prefetchThreadDetail(
+                                        thread.tid,
+                                        fid.toLongOrNull() ?: 0L,
+                                    )
+                                },
                                 onClick = { onOpenThread(ThreadOpenTarget(thread.tid, forumName, fid)) },
                                 onShare = {},
                                 onComment = { onOpenThread(ThreadOpenTarget(thread.tid, forumName, fid)) },

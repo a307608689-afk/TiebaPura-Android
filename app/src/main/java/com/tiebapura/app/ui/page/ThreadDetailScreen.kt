@@ -141,6 +141,7 @@ import com.tiebapura.app.ui.theme.GlassCapsule
 import com.tiebapura.app.ui.theme.GlassEdge
 import com.tiebapura.app.ui.theme.ProgressiveTopBarMaterial
 import com.tiebapura.app.ui.theme.Radius
+import com.tiebapura.app.ui.theme.ReplyLayoutSwitch
 import com.tiebapura.app.ui.theme.SolidSurface
 import com.tiebapura.app.ui.theme.Spacing
 import com.tiebapura.app.ui.theme.TpIcons
@@ -246,7 +247,9 @@ fun ThreadDetailScreen(
 
     val dockWidth = form.threadDetailDockWidth().dp
     val dockHeight = form.threadDetailDockHeight().dp
-    val replyColumns = form.threadDetailReplyColumns()
+    ReplyLayoutSwitch.rev // 订阅：个性化页切换「平板帖子回复单列」后已挂载详情即时重组
+    val tabletReplySingle = SettingsStore.tabletReplySingleColumn()
+    val replyColumns = form.threadDetailReplyColumns(tabletReplySingle)
     val isSplit = form.isSplitMode()
     // 分栏切换过渡（对齐鸿蒙 §17.4：100ms 淡出 → 切结构 → 160ms 淡入）。
     // 结构由 renderedSplit 决定（过渡期内外层逻辑与已渲染结构保持一致，避免滚动/进度读到未挂载的 state）。
@@ -265,7 +268,7 @@ fun ThreadDetailScreen(
         animationSpec = tween(if (splitFadeTarget > 0f) 160 else 100),
         label = "splitSwitchAlpha",
     )
-    val splitMainWidth = form.threadDetailSplitMainWidth().dp
+    val splitMainWidth = form.threadDetailSplitMainWidth(tabletReplySingle).dp
     val gridCellHeight = form.threadDetailGridCellHeight().dp
     val forumIdLong = target.forumId.toLongOrNull() ?: 0L
 
@@ -423,22 +426,38 @@ fun ThreadDetailScreen(
         // 当前页信息由预览层实时回报（支持跨楼层/流式追加页的锚点映射）
         val owner = PreviewMorphController.currentAnchorOwner
         val localIdx = PreviewMorphController.currentAnchorIndex
-        val source = if (owner.isNotEmpty() && localIdx >= 0) {
+        val anchor = if (owner.isNotEmpty() && localIdx >= 0) {
             PreviewMorphController.anchorOf(session.host, owner, localIdx)
         } else null
-        closeHasSource = source != null
         // 关闭飞行图与目标矩形跟随「当前页」：切页后退出不再用首图位图/首图比例
         val curUrl = PreviewMorphController.currentUrl.ifEmpty { session.images.getOrNull(idx).orEmpty() }
-        val curBmp = if (curUrl.isNotEmpty()) {
-            ImageCache.cached(curUrl, ImageCache.namespaceOf(original = false, preview = false), gridTargetPx)
-                ?: ImageCache.cached(curUrl, ImageCache.namespaceOf(original = false, preview = true), 720)
-        } else null
+        val gNs = ImageCache.namespaceOf(original = false, preview = false)
+        val pvNs = ImageCache.namespaceOf(original = false, preview = true)
+        val oNs = ImageCache.namespaceOf(original = true, preview = false)
+        // 全档位查找链（对齐 FeedImagePreviewHost）：任一已缓存档位都可做飞行图
+        fun cachedAny(u: String, ns: String): Bitmap? = if (u.isEmpty()) null else
+            ImageCache.cached(u, ns, gridTargetPx)
+                ?: ImageCache.cached(u, ns, 0)
+                ?: ImageCache.cached(u, ns, 240)
+                ?: ImageCache.cached(u, ns, 360)
+                ?: ImageCache.cached(u, ns, 480)
+                ?: ImageCache.cached(u, ns, 580)
+                ?: ImageCache.cached(u, ns, 720)
+                ?: ImageCache.cached(u, ns, 960)
+        val curBmp = cachedAny(curUrl, gNs) ?: cachedAny(curUrl, pvNs) ?: cachedAny(curUrl, oNs)
         if (curBmp != null) {
             morphBitmap = curBmp
             val aspect = if (curBmp.height > 0) curBmp.width.toFloat() / curBmp.height else 1f
             PreviewMorphController.setTarget(fitRect(aspect))
         }
-        PreviewMorphController.beginClose(source)
+        // 目标格子预热：飞行收尾前把 360 档拉进缓存，交接帧不露格子底色黑块（fire-and-forget）
+        if (curUrl.isNotEmpty()) {
+            scope.launch { runCatching { ImageCache.load(curUrl, gNs, gridTargetPx, false) } }
+        }
+        // 无源或取不到飞行位图时走无锚点降级（淡出），避免用过期位图/黑块飞行（对齐 FeedImagePreviewHost）
+        val effectiveSource = if (anchor != null && curBmp != null) anchor else null
+        closeHasSource = effectiveSource != null
+        PreviewMorphController.beginClose(effectiveSource)
         // 关闭一开始就恢复系统栏（对齐 Inkvol）：inset 回归动画落在 Closing 期间，由冻结让位吸收
         PreviewBarGuard.restoreIfLast()
         scope.launch {
@@ -1041,10 +1060,17 @@ fun ThreadDetailScreen(
             val elapsed = SystemClock.uptimeMillis() - ui.skeletonShownAt
             val hold = (180L - elapsed).coerceAtLeast(0L)
             if (hold > 0) delay(hold)
-            skeletonAlpha.animateTo(0f, tween(180, easing = FastOutLinearInEasing))
-            ui.showSkeleton = false
-            contentAlpha.animateTo(1f, tween(240, easing = LinearOutSlowInEasing))
-            contentRise.animateTo(0f, tween(240, easing = LinearOutSlowInEasing))
+            // 骨架淡出与内容淡入并行（原为串行 180ms + 240ms，数据到达后多等近半秒）
+            coroutineScope {
+                launch {
+                    skeletonAlpha.animateTo(0f, tween(180, easing = FastOutLinearInEasing))
+                    ui.showSkeleton = false
+                }
+                launch {
+                    contentAlpha.animateTo(1f, tween(240, easing = LinearOutSlowInEasing))
+                    contentRise.animateTo(0f, tween(240, easing = LinearOutSlowInEasing))
+                }
+            }
         } else {
             skeletonAlpha.snapTo(0f)
             contentAlpha.snapTo(1f)
@@ -1080,7 +1106,7 @@ fun ThreadDetailScreen(
 
         coroutineScope {
             val skeletonJob = launch {
-                delay(120)
+                delay(160)
                 if (gen == ui.generation && ui.loading && ui.detail == null) {
                     ui.showSkeleton = true
                     ui.skeletonShownAt = SystemClock.uptimeMillis()
@@ -2451,7 +2477,7 @@ private fun DetailCommentRow(
 ) {
     val colors = TpTheme.colors
     var rowRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .onGloballyPositioned { rowRect = it.boundsInWindow() }
@@ -2459,96 +2485,99 @@ private fun DetailCommentRow(
                 val r = rowRect
                 onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
             },
-        verticalAlignment = Alignment.Top,
     ) {
-        DetailAvatar(comment.authorAvatar, comment.author, 36, comment.authorId)
-        Spacer(Modifier.width(Spacing.sm))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                        comment.author.ifEmpty { "贴吧用户" },
-                        fontSize = fs(14),
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .tpClickable(RoundedCornerShape(4.dp)) {
-                                UserProfileEntry.detailHandler?.invoke(comment.authorId, comment.author)
-                            },
-                    )
-                if (comment.level > 0) LevelBadge(comment.level)
-                if (comment.isAuthor) {
-                    Text(
-                        "楼主",
-                        fontSize = fs(10),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .background(colors.brand, RoundedCornerShape(Radius.sm))
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
+        // 头部结构与 DetailFloorCard 同构：头像顶对齐 + 名称/信息列 + 点赞在行尾顶部
+        Row(verticalAlignment = Alignment.Top) {
+            DetailAvatar(comment.authorAvatar, comment.author, 36, comment.authorId)
+            Spacer(Modifier.width(Spacing.sm))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            comment.author.ifEmpty { "贴吧用户" },
+                            fontSize = fs(15),
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .tpClickable(RoundedCornerShape(4.dp)) {
+                                    UserProfileEntry.detailHandler?.invoke(comment.authorId, comment.author)
+                                },
+                        )
+                        if (comment.level > 0) LevelBadge(comment.level)
+                        if (comment.isAuthor) {
+                            Text(
+                                "楼主",
+                                fontSize = fs(10),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .background(colors.brand, RoundedCornerShape(Radius.sm))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    val meta = buildString {
+                        if (comment.createTime.isNotEmpty()) append(comment.createTime)
+                        if (comment.floor > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("楼${comment.floor}")
+                        }
+                    }
+                    if (meta.isNotEmpty()) {
+                        Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
+                    RichText(
+                        fragments = comment.fragments,
+                        fallbackText = comment.content.ifEmpty { "（无文字内容）" },
+                        fontSize = 16,
+                        lineHeight = 26,
+                        textColor = colors.textPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                        onLinkClick = onLinkClick,
+                        onLongPress = onCopy,
+                        onMemeLongPress = onMemeLongPress,
+                        onTap = {
+                            val r = rowRect
+                            onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
+                        },
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Row(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .tpClickable(RoundedCornerShape(18.dp)) { onLike() }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        TpIcons.Heart,
-                        "点赞",
-                        tint = if (comment.isLiked) colors.brand else colors.textSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        "${comment.likeCount}",
-                        fontSize = fs(12),
-                        fontWeight = FontWeight.Medium,
-                        color = if (comment.isLiked) colors.brand else colors.textSecondary,
-                        maxLines = 1,
+                if (comment.images.isNotEmpty()) {
+                    DetailImageGrid(
+                        images = comment.images,
+                        cellHeight = cellHeight,
+                        singlePreview = true,
+                        host = MorphHost.SUBPOST,
+                        ownerId = comment.commentId,
+                        onImageClick = onImageClick,
                     )
                 }
             }
-            val meta = buildString {
-                if (comment.createTime.isNotEmpty()) append(comment.createTime)
-                if (comment.floor > 0) {
-                    if (isNotEmpty()) append(" · ")
-                    append("楼${comment.floor}")
-                }
-            }
-            if (meta.isNotEmpty()) {
-                Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
-                RichText(
-                    fragments = comment.fragments,
-                    fallbackText = comment.content.ifEmpty { "（无文字内容）" },
-                    fontSize = 16,
-                    lineHeight = 26,
-                    textColor = colors.textPrimary,
-                    modifier = Modifier.fillMaxWidth(),
-                    onLinkClick = onLinkClick,
-                    onLongPress = onCopy,
-                    onMemeLongPress = onMemeLongPress,
-                    onTap = {
-                        val r = rowRect
-                        onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
-                    },
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .tpClickable(RoundedCornerShape(18.dp)) { onLike() }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    TpIcons.Heart,
+                    "点赞",
+                    tint = if (comment.isLiked) colors.brand else colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
                 )
-            }
-            if (comment.images.isNotEmpty()) {
-                DetailImageGrid(
-                    images = comment.images,
-                    cellHeight = cellHeight,
-                    singlePreview = true,
-                    host = MorphHost.SUBPOST,
-                    ownerId = comment.commentId,
-                    onImageClick = onImageClick,
+                Text(
+                    "${comment.likeCount}",
+                    fontSize = fs(12),
+                    fontWeight = FontWeight.Medium,
+                    color = if (comment.isLiked) colors.brand else colors.textSecondary,
+                    maxLines = 1,
                 )
             }
         }

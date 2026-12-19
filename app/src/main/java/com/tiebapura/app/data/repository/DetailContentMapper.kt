@@ -474,14 +474,19 @@ object DetailContentMapper {
         val data = response.data ?: throw IllegalStateException("楼中楼数据为空")
         val post = data.post ?: throw IllegalStateException("楼层数据为空")
         val users = ArrayList<PbUser>()
+        // 帖子作者：pb/floor 同响应带 thread（字段 5），用于评论「楼主」徽章判定；
+        // 缺失时以父楼层（2 楼起）为楼主兜底（1 楼是主楼，不代表楼主）
+        val threadAuthorName = data.thread?.let { pickDisplayName(resolveUser(users, it.author, it.authorId)) }.orEmpty()
+        val floorAuthorName = pickDisplayName(resolveUser(users, post.author, post.authorId))
+        val opName = threadAuthorName.ifEmpty { if (post.floor > 1) floorAuthorName else "" }
         // pb/floor 的 user_list 可能在 data 里没有单独字段；用 post/subPost 内嵌 author 兜底
         val comments = data.subPosts.mapIndexed { idx, sub ->
-            mapSubPostToComment(sub, users, parentPid, idx, "")
+            mapSubPostToComment(sub, users, parentPid, idx, opName)
         }
         val parent = mapPostToFloor(
             post = post,
             users = users,
-            threadAuthorName = "",
+            threadAuthorName = opName,
             floorOverride = parentFloor.takeIf { it > 0 } ?: post.floor,
             pidOverride = parentPid,
             comments = comments,

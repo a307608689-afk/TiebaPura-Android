@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,9 +78,9 @@ import kotlin.math.roundToInt
 
 /**
  * 全部图片墙（F-110，页内覆盖层，对齐鸿蒙 ThreadDetail.GalleryWall）：
- * - 纯黑底由「黑块」承担：入场从触发件实时矩形 240ms EaseOut 膨胀到全屏（圆角 16→0），
- *   退场 220ms EaseOut 收回触发件矩形（圆角 0→16）；
- * - 内容层错帧：入场延后 40ms、180ms EaseOut 淡入 + 上浮 8→0；退场 120ms EaseIn 淡出 + 下移 8；
+ * - 纯黑底由「黑块」承担：入场从触发件实时矩形 240ms EaseOut 膨胀到全屏（圆角 16→0）；
+ *   退场不做几何飞行/黑块收缩：整层 260ms EaseIn 淡出 + 内容轻下沉 0→24dp，露出下方静止的详情页；
+ * - 内容层入场错帧：延后至黑块膨胀到 35%、180ms EaseOut 淡入 + 上浮 8→0；
  * - 进场/退场期间整屏点击屏障；
  * - 沉浸顶栏：88 黑色渐显带 + 44 返回圆钮 + 「全部图片 · N 张」；多选态顶栏 取消 / 已选 N 张 / 全选；
  * - 网格：gap 6、格子圆角 18、列数按断点（<600→3 / <840→4 / <1440→5 / ≥1440→6）、顶部 98 占位、底部安全区 + 30；
@@ -113,13 +114,14 @@ fun GalleryWall(
 
     val blockAnim = remember { Animatable(0f) }
     val contentAnim = remember { Animatable(0f) }
+    val exitAnim = remember { Animatable(0f) }
     var exiting by remember { mutableStateOf(false) }
     var selectMode by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var busy by remember { mutableStateOf(false) }
     var pendingSave by remember { mutableStateOf<Set<Int>?>(null) }
 
-    // 起点矩形：触发件实测；宽扁条先收成 200dp 宽；无矩形用屏幕中心 160 方块
+    // 入场起点矩形：触发件实测；宽扁条先收成 200dp 宽；无矩形用屏幕中心 160 方块（入场专用，退场不做几何飞行）
     val startRect = remember(originRect, winW, winH) {
         val base = originRect ?: PreviewRect(winW / 2f - 80f, winH / 2f - 80f, 160f, 160f)
         if (base.width > with(density) { 200.dp.toPx() }) {
@@ -155,15 +157,10 @@ fun GalleryWall(
         exiting = true
         selectMode = false
         selected = emptySet()
+        // 退场：纯淡出 + 内容轻微下沉（不做几何飞行、无落点黑块收缩）——黑底整层淡出直接露出下方静止的详情页
+        PreviewBarGuard.restoreIfLast()
         scope.launch {
-            coroutineScope {
-                launch { contentAnim.animateTo(0f, tween(120, easing = FastOutLinearInEasing)) }
-                launch { blockAnim.animateTo(0f, tween(220, easing = LinearOutSlowInEasing)) }
-            }
-            // 黑块收完再恢复系统栏：避免状态栏在黑块收缩途中「冒出来」造成跳动；
-            // 页面此时仍吃冻结让位，inset 回归动画不会传导成位移。
-            PreviewBarGuard.restoreIfLast()
-            delay(320)
+            exitAnim.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
             onDismiss()
         }
     }
@@ -240,10 +237,17 @@ fun GalleryWall(
 
     val rect = startRect.lerpTo(endRect, blockAnim.value)
     val radiusPx = with(density) { 16.dp.toPx() } * (1f - blockAnim.value)
-    val contentDy = with(density) { ((1f - contentAnim.value) * 8.dp.toPx()) }
+    // 入场：内容上浮 8→0 淡入；退场：整体下沉 0→24dp 随遮罩淡出
+    val contentDy = with(density) {
+        ((1f - contentAnim.value) * 8.dp.toPx()) - (exitAnim.value * 24.dp.toPx())
+    }
     val barrier = contentAnim.value < 0.999f || exiting
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = 1f - exitAnim.value },
+    ) {
         // 黑块（唯一入场形变对象）
         Box(
             Modifier
@@ -280,6 +284,11 @@ fun GalleryWall(
                     val url = images[index]
                     val isSel = selected.contains(index)
                     val shape = RoundedCornerShape(18.dp)
+                    // 格子滚出视口被 dispose 时清锚点，避免预览关闭时飞向过期坐标（对齐 DetailImageGrid）
+                    val anchorKey = PreviewMorphController.anchorKey(MorphHost.WALL, "wall", index)
+                    DisposableEffect(anchorKey) {
+                        onDispose { PreviewMorphController.clearAnchor(anchorKey) }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
