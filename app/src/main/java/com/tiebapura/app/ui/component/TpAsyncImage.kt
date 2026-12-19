@@ -36,10 +36,10 @@ sealed interface ImgState {
 /**
  * 图片显示（自建管线，**不用 Coil**）。
  *
- * 两条关键策略：
- * 1. **滚动中 `paused = true`**：不发网络请求，但**仍从磁盘取**（`diskOnly`）——
- *    所以「滚回去」时凡下载过的图都立即出，不再先灰一下；
- * 2. **就绪淡入 140ms**：从灰到图不是硬切；缓存命中时（初始即 Ready）不动画，不闪。
+ * 关键策略：
+ * - **缓存/预取命中直接出图**（初始即 `Ready`，不做淡入）；
+ * - 首次网络加载完成才做一次短淡入（90ms），从灰底到图不硬切；
+ * - `paused` 不再参与协程重启：滚动中照样从内存/磁盘/网络取图，预取提前备好的直接命中。
  */
 @Composable
 fun TpAsyncImage(
@@ -49,14 +49,11 @@ fun TpAsyncImage(
     namespace: String = ImageCache.namespaceOf(original = false, preview = false),
     targetWidth: Dp = 0.dp,
     allowPlaceholder: Boolean = false,
-    /** 列表滚动中传 true：暂停**网络**请求（磁盘/内存照用）；头像不传，始终可下网络 */
+    /** 保留参数兼容旧调用方（不再暂停网络请求：滚动中也要立即可见） */
     paused: Boolean = false,
-    /**
-     * 错峰启动（毫秒）。宫格里第 2/3 张稍后开始，让**第一张先出**——
-     * 三张同时抢带宽时，用户看到的是"三张都灰"，错峰后是"一张接一张出"。
-     */
+    /** 保留参数兼容旧调用方（不再人为错峰） */
     startDelayMs: Long = 0,
-    /** 整卡揭示：为 false 时即使加载完成也保持透明（由父级统一放行） */
+    /** 保留参数兼容旧调用方（不再整卡统一揭示） */
     visible: Boolean = true,
     /** 加载状态回调（卡片用来协调「整卡一起揭示」） */
     onStateChange: ((ImgState) -> Unit)? = null,
@@ -69,40 +66,11 @@ fun TpAsyncImage(
             ?: ImgState.Loading,
         key1 = url,
         key2 = namespace,
-        // paused 参与 key：滚动停止后重启协程，才开始走网络
-        key3 = targetPx to paused,
+        key3 = targetPx,
     ) {
         if (value is ImgState.Ready) return@produceState
-        if (startDelayMs > 0) delay(startDelayMs)
-        // 滚动中：先吃内存/磁盘（下载过的立即出图），**再延迟 400ms 兜底走网络** ——
-        // 快速滑动时卡片早已滚出屏幕、本协程被取消，不会浪费请求；
-        // 慢滑或短暂停留则会正常填图，避免「滑过的地方永远是灰的、回滚还得等」。
-        if (paused) {
-            val local = ImageCache.load(
-                url = url,
-                ns = namespace,
-                targetWidthPx = targetPx,
-                allowPlaceholder = allowPlaceholder,
-                diskOnly = true,
-            )
-            if (local != null) {
-                value = ImgState.Ready(local)
-                return@produceState
-            }
-            // 150ms（原 400ms）：慢滑/短暂停顿时更快补图；快速滑动时协程早已随卡片
-            // 滚出屏幕被取消，不会真的发请求。
-            delay(150)
-            val bmp = ImageCache.load(
-                url = url,
-                ns = namespace,
-                targetWidthPx = targetPx,
-                allowPlaceholder = allowPlaceholder,
-            )
-            if (bmp != null) value = ImgState.Ready(bmp)
-            return@produceState
-        }
-        // 两轮、间隔 600ms：图片不值得长时间重试，失败由 fallback 兜底，下次组合自动重来。
-        // 原 1.5s 会让偶发占位图/限流失败的那张宫格图明显慢一拍。
+        // 两轮、间隔 400ms：图片不值得长时间重试，失败由 fallback 兜底，下次组合自动重来。
+        // 不再先等 150ms/错峰：可见卡挂载即发起（共享在途下载，不会重复请求）。
         repeat(2) { round ->
             val bmp = ImageCache.load(
                 url = url,
@@ -114,7 +82,7 @@ fun TpAsyncImage(
                 value = ImgState.Ready(bmp)
                 return@produceState
             }
-            if (round == 0) delay(600)
+            if (round == 0) delay(400)
         }
         value = ImgState.Failed
         if (DiagBeacon.enabled) {
@@ -124,9 +92,11 @@ fun TpAsyncImage(
 
     LaunchedEffect(state) { onStateChange?.invoke(state) }
 
+    // 首次组合即 Ready（内存/预取命中）→ animateFloatAsState 初始值就是 1，无淡入，当帧出图；
+    // 只有从 Loading 变为 Ready 才做 90ms 淡入。
     val fade by animateFloatAsState(
         targetValue = if (visible && state is ImgState.Ready) 1f else 0f,
-        animationSpec = tween(durationMillis = if (visible) 160 else 0),
+        animationSpec = tween(durationMillis = 90),
         label = "tpImageFade",
     )
 

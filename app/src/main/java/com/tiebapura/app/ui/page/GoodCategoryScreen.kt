@@ -58,6 +58,7 @@ import com.tiebapura.app.data.repository.ThreadListRepository
 import com.tiebapura.app.data.repository.ThreadSort
 import com.tiebapura.app.ui.PageShell
 import com.tiebapura.app.ui.component.ThreadCard
+import com.tiebapura.app.ui.component.CardListImagePrefetcher
 import com.tiebapura.app.ui.theme.ProgressiveTopBarMaterial
 import com.tiebapura.app.ui.theme.SolidSurface
 import com.tiebapura.app.ui.theme.Spacing
@@ -274,6 +275,15 @@ fun GoodCategoryScreen(
                         load(cid, page + 1, replace = false)
                     }
                 }
+
+                // 持续图片预取（精选分类页此前完全没有）
+                CardListImagePrefetcher(
+                    gridState = gridState,
+                    threads = { list },
+                    cardWidthDp = cardWidthDp,
+                    listKey = listVersion to cid,
+                    indexOffset = 0,
+                )
 
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(columns),

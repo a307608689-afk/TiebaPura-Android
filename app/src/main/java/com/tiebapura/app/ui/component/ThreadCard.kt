@@ -20,11 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +29,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tiebapura.app.data.image.ImageCache
 import com.tiebapura.app.data.repository.HomeThread
 import com.tiebapura.app.ui.theme.Radius
 import com.tiebapura.app.ui.theme.Spacing
@@ -48,7 +49,6 @@ import com.tiebapura.app.ui.theme.TpTheme
 import com.tiebapura.app.ui.theme.fs
 import com.tiebapura.app.ui.theme.tpClickable
 import com.tiebapura.app.ui.theme.tpClickableCard
-import kotlinx.coroutines.delay
 
 /**
  * 列表卡某张图片**实际显示**的 URL（预取与显示必须同源，否则缓存 key 对不上会白下一份）：
@@ -59,6 +59,73 @@ internal fun cardDisplayImageUrl(thread: HomeThread, index: Int): String {
     return thread.imageThumbs.getOrNull(index)?.takeIf { it.isNotEmpty() }
         ?: thread.images.getOrNull(index).orEmpty()
 }
+
+/**
+ * 卡片图片列表的持续预取（首页推荐/关注、吧主页、精选、吧内搜索共用）：
+ * - 首屏可见卡：按序立刻预取（前 2 卡同时发，其余每卡错 20ms，让第一张先出）；
+ * - 滚动中：持续预取「下一屏」（可见区之后约 [PREFETCH_LOOKAHEAD_ITEMS] 项），
+ *   不等停手；预取是共享在途的低优先级任务，卡片挂载会直接复用同一请求；
+ * - 缩略档 360 约 35KB/张，提前一屏约多下 300~500KB，换来滑入当帧出图。
+ */
+@Composable
+internal fun CardListImagePrefetcher(
+    gridState: LazyStaggeredGridState,
+    threads: () -> List<HomeThread>,
+    cardWidthDp: Int,
+    /** 线程列表变化键（分页追加后重启预取窗口）；默认按列表长度 */
+    listKey: Any? = null,
+    /** 网格首项到帖子首项的偏移（吧主页有吧头/置顶卡，需传入） */
+    indexOffset: Int = 0,
+) {
+    val density = LocalDensity.current
+    val gridWidthPx = with(density) {
+        (((cardWidthDp - 32 - 12) / 3).coerceAtLeast(16)).dp.roundToPx()
+    }
+    val singleWidthPx = with(density) { cardWidthDp.dp.roundToPx() }
+    val avatarWidthPx = with(density) { 36.dp.roundToPx() }
+
+    fun prefetchThread(t: HomeThread) {
+        val n = minOf(t.images.size, 3)
+        for (idx in 0 until n) {
+            val url = cardDisplayImageUrl(t, idx)
+            if (url.isEmpty()) continue
+            ImageCache.prefetch(
+                url = url,
+                targetWidthPx = if (t.images.size == 1) singleWidthPx else gridWidthPx,
+            )
+        }
+        if (t.authorAvatar.isNotEmpty()) {
+            ImageCache.prefetch(t.authorAvatar, targetWidthPx = avatarWidthPx, allowPlaceholder = true)
+        }
+    }
+
+    val key = listKey ?: threads().size
+    LaunchedEffect(gridState, key, indexOffset) {
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            (info.visibleItemsInfo.firstOrNull()?.index ?: -1) to
+                (info.visibleItemsInfo.lastOrNull()?.index ?: -1)
+        }
+            .distinctUntilChanged()
+            .collect { (firstGrid, lastGrid) ->
+                if (firstGrid < 0 || lastGrid < 0) return@collect
+                val items = threads()
+                if (items.isEmpty()) return@collect
+                val first = (firstGrid - indexOffset).coerceAtLeast(0)
+                val last = (lastGrid - indexOffset).coerceAtLeast(0)
+                val end = minOf(last + PREFETCH_LOOKAHEAD_ITEMS, items.size - 1)
+                for (i in first..end) {
+                    val t = items.getOrNull(i) ?: continue
+                    prefetchThread(t)
+                    // 首屏前两卡立刻发，其余轻微错峰，避免一拥而上占满图片通道
+                    if (i - first >= 2) kotlinx.coroutines.delay(10)
+                }
+            }
+    }
+}
+
+/** 预取窗口向后多看几项（约一屏；多列档也足够盖住下一次滑动） */
+internal const val PREFETCH_LOOKAHEAD_ITEMS = 6
 
 /** F-067 按下预取：按下后 60ms 未抬起且位移 ≤12dp → 触发预取；移动超限/提前抬起 → 取消 */
 private fun Modifier.pressPrefetch(onPrefetch: (() -> Unit)?): Modifier {
@@ -239,24 +306,8 @@ fun ThreadCard(
             )
         }
 
-        // 宫格「整卡揭示」：本卡的图都就绪再一起显示，**最多等 160ms**（原 280ms）。
-        // 等待越短，「明明图到了却灰着」的体感越轻；仍有足够时间盖住错落冒图。
-        val gridImages = thread.images.take(3)
-        val readyFlags = remember(thread.tid) { mutableStateMapOf<Int, Boolean>() }
-        var revealed by remember(thread.tid) { mutableStateOf(gridImages.size <= 1) }
-        val allReady = gridImages.size > 1 && gridImages.indices.all { readyFlags[it] == true }
-        LaunchedEffect(thread.tid, allReady) {
-            if (gridImages.size <= 1) {
-                revealed = true
-            } else if (allReady) {
-                revealed = true
-            } else {
-                delay(160)
-                revealed = true
-            }
-        }
-
         // 图片：1 张通栏；2~3 张宫格；>3 张末格显示 +N
+        // 不再「整卡等齐再揭示」：每张命中即出图（缓存/预取）或下载完成即出图，格子尺寸固定不跳版。
         if (thread.images.isNotEmpty()) {
             Spacer(Modifier.height(Spacing.sm))
             val ownerId = if (morphScope.isEmpty()) thread.tid.toString() else "$morphScope:${thread.tid}"
@@ -335,14 +386,9 @@ fun ThreadCard(
                                 contentDescription = null,
                                 // 宫格格子实宽 = (卡宽 - 44) / 3；CDN 按这个宽度取档（240/360）
                                 targetWidth = gridTargetWidth,
-                                paused = scrollPaused,
-                                // 错峰：第 2/3 张各延后 60ms（原 120ms；缩略图本身很小，无需让这么久）
-                                startDelayMs = index * 60L,
-                                // 整卡一致：全部就绪（或超时）才一起淡入
-                                visible = revealed,
+                                // 每张命中即出图：不再错峰、不再整卡等齐
                                 onStateChange = { st ->
                                     if (st is ImgState.Ready) {
-                                        readyFlags[index] = true
                                         if (onImageTap != null) {
                                             bmpHolder[0] = st.bitmap
                                             rectHolder[0]?.let {

@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.util.LruCache
 import com.tiebapura.app.data.SettingsStore
 import com.tiebapura.app.data.net.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +62,20 @@ object ImageCache {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    /**
+     * 共享在途下载：下载跑在进程级 [prefetchScope] 而不是调用方协程里。
+     * 调用方（卡片滚出屏幕被取消等）的取消只结束自己的等待，**不会**把其它等同一张图的
+     * 调用方一起判成失败；仅在没有任何等待者且不是后台预取任务时，才取消真实请求
+     * 把图片通道槽位让给屏上的图。
+     */
+    private class InFlight(val deferred: CompletableDeferred<Bitmap?>) {
+        @Volatile
+        var job: Job? = null
+    }
+
+    private val inFlight = ConcurrentHashMap<String, InFlight>()
+    private val inFlightWaiters = ConcurrentHashMap<String, Int>()
+    private val prefetchInFlightKeys = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     // ---------------- 预取：停稳后抢在下一次上屏之前把图拉进内存/磁盘 ----------------
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -83,17 +97,26 @@ object ImageCache {
      */
     fun prefetch(url: String, ns: String = NS_THUMB, targetWidthPx: Int = 0, allowPlaceholder: Boolean = false) {
         if (url.isEmpty()) return
-        val key = keyOf(url, ns)
+        val key = keyOf(ImageUrlResizer.resize(url, targetWidthPx), ns)
         if (memory.get(key) != null) return
+        // 队列/在途去重 key 必须与真实缓存 key 一致：原实现用未改写的 URL 算 key，
+        // 预取 360 档与卡片显示 240/360 档同名不同 key → 重复下载。
         if (!prefetchKeys.add(key)) return
         val job = prefetchScope.launch {
             try {
                 prefetchSlots.withPermit {
                     prefetchStarted.add(key)
                     if (memory.get(key) == null) {
-                        load(url, ns, targetWidthPx, allowPlaceholder)
+                        prefetchInFlightKeys.add(key)
+                        try {
+                            load(url, ns, targetWidthPx, allowPlaceholder)
+                        } finally {
+                            prefetchInFlightKeys.remove(key)
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // 预取失败不影响任何 UI
             } finally {
@@ -214,40 +237,79 @@ object ImageCache {
         memory.get(key)?.let { return it }
 
         // in-flight 合流：同一 key 只发一次（diskOnly 不参与合流，避免等一个网络请求）
-        if (!diskOnly) {
-            val existing = inFlight[key]
-            if (existing != null) return existing.await()
+        if (diskOnly) {
+            val r = fetch(effectiveUrl, targetWidthPx, key, true)
+            return if (r.first != null && !allowPlaceholder && isPlaceholder(r.first!!, r.second)) null else r.first
         }
 
+        val entry = joinInFlight(key, effectiveUrl, targetWidthPx, allowPlaceholder)
+        return try {
+            entry.deferred.await()
+        } catch (e: CancellationException) {
+            // 调用方被取消（卡片滚出屏幕等）：只退出自己的等待，不牵连共享下载
+            releaseWaiter(key, entry)
+            throw e
+        }
+    }
+
+    /** 加入（或创建）共享在途下载；创建者在进程级 scope 里跑，不随调用方取消 */
+    private fun joinInFlight(
+        key: String,
+        effectiveUrl: String,
+        targetWidthPx: Int,
+        allowPlaceholder: Boolean,
+    ): InFlight {
+        val existing = inFlight[key]
+        if (existing != null) {
+            inFlightWaiters.merge(key, 1, Int::plus)
+            return existing
+        }
         val deferred = CompletableDeferred<Bitmap?>()
-        if (!diskOnly && inFlight.putIfAbsent(key, deferred) != null) {
-            return inFlight[key]!!.await()
+        val newEntry = InFlight(deferred)
+        val prev = inFlight.putIfAbsent(key, newEntry)
+        if (prev != null) {
+            // 并发创建失败：由别人领头
+            inFlightWaiters.merge(key, 1, Int::plus)
+            return prev
         }
-
-        try {
+        inFlightWaiters.merge(key, 1, Int::plus)
+        newEntry.job = prefetchScope.launch {
             var bitmap: Bitmap? = null
-            var byteSize = 0
-            for (delayMs in RETRY_DELAYS) {
-                val r = fetch(effectiveUrl, targetWidthPx, key, diskOnly)
-                bitmap = r.first
-                byteSize = r.second
-                if (bitmap != null) break
-            }
-            if (bitmap != null && !allowPlaceholder && isPlaceholder(bitmap, byteSize)) {
+            try {
+                var byteSize = 0
+                for (delayMs in RETRY_DELAYS) {
+                    val r = fetch(effectiveUrl, targetWidthPx, key, false)
+                    bitmap = r.first
+                    byteSize = r.second
+                    if (bitmap != null) break
+                }
+                if (bitmap != null && !allowPlaceholder && isPlaceholder(bitmap, byteSize)) {
+                    bitmap = null
+                }
+                if (bitmap != null) {
+                    memory.put(key, bitmap)
+                } else {
+                    android.util.Log.w("TP_IMG", "load failed: $effectiveUrl (key=$key)")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 bitmap = null
+            } finally {
+                inFlight.remove(key, newEntry)
+                inFlightWaiters.remove(key)
+                deferred.complete(bitmap)
             }
-            if (bitmap != null) {
-                memory.put(key, bitmap)
-            } else if (!diskOnly) {
-                android.util.Log.w("TP_IMG", "load failed: $url (ns=$ns)")
-            }
-            if (!diskOnly) deferred.complete(bitmap)
-            return bitmap
-        } catch (e: Exception) {
-            if (!diskOnly) deferred.complete(null)
-            return null
-        } finally {
-            if (!diskOnly) inFlight.remove(key)
+        }
+        return newEntry
+    }
+
+    private fun releaseWaiter(key: String, entry: InFlight) {
+        val left = inFlightWaiters.computeIfPresent(key) { _, v -> if (v <= 1) null else v - 1 }
+        if (left == null && !prefetchInFlightKeys.contains(key)) {
+            // 最后一个等待者走了且不是预取在跑：取消真实请求，把槽位让给屏上的图
+            inFlight.remove(key, entry)
+            entry.job?.cancel()
         }
     }
 

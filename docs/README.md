@@ -27,7 +27,7 @@
 | 新页面开工前取令牌 / 间距 / 动效 / 查反例 | [设计与动画规范](./01-layout/TiebaPura设计与动画规范.md) | §2 令牌 · §5 组件 · §6 动效 · §10 反例库 |
 | 材质不生效 / 渐显带参数 / 底栏玻璃 / 降级链 | [bdFun沉浸材质复用指南](./02-immersive/bdFun沉浸材质复用指南.md) | §4.7 渐显带 · 坑清单 |
 | 列表掉帧 / 空白 / 整层消失 / 改滚动容器 | [楼层渲染架构](<./01-layout/帖子楼层与信息流渲染架构（List 虚拟化与整层消失）.md>) | §二十 整层消失 · §九 cachedCount |
-| 图片慢 / 重复下载 / 占位图 / 降档命名空间 / 原图档 | [图片加载治理](./03-performance/图片加载治理.md) | §4 并发闸门 · §8 降档（`g_`/`pv_`）· §9 原图档（`o_`） |
+| 图片慢 / 重复下载 / 占位图 / 降档命名空间 / 原图档 | [图片加载治理](./03-performance/图片加载治理.md) | §4 并发闸门 · §8 降档（`g_`/`pv_`）· §9 原图档（`o_`）· §10 卡片宫格无感秒加载（Android） |
 | 分页不触发 / 预加载过频 / 触底不加载 | [帖子预加载](./03-performance/帖子预加载.md) | §2 剩余距离 · §3 五重兜底 · §7 参数速查 |
 | 拿到用户导出的日志，要判断问题 | [诊断日志采集与导出方案](./03-performance/诊断日志采集与导出方案.md) | §15.3 排查速查表 |
 | 收藏域：数据模型 / 排序 / UI 规范 | [收藏功能模块](./04-feature/收藏功能模块.md) | §2 · §3 · §10 |
@@ -78,7 +78,7 @@
 
 | 文档 | 状态 | 处置 | 用途 / 关键章节 | 里程碑 |
 |---|---|---|---|---|
-| [图片加载治理](./03-performance/图片加载治理.md) | 🟢 | [1:1] | §2 同步 IO · §3 专用 Session · §4 并发闸门 · §5 首帧 · §8 降档与命名空间（`g_`/`pv_`）· §9 原图档（`o_`）。语义 1:1，实现转译 | M1 |
+| [图片加载治理](./03-performance/图片加载治理.md) | 🟢 | [1:1] | §2 同步 IO · §3 专用 Session · §4 并发闸门 · §5 首帧 · §8 降档与命名空间（`g_`/`pv_`）· §9 原图档（`o_`）· **§10 卡片宫格无感秒加载（Android 实现：命中即出 / 持续预取 / 在途取消防连坐）**。语义 1:1，实现转译 | M1 |
 | [帖子预加载](./03-performance/帖子预加载.md) | 🟢 | [1:1] | §2 剩余距离机制 · §3 五重兜底 · §4 分页落地 · §7 参数速查 | M2 |
 | [诊断日志采集与导出方案](./03-performance/诊断日志采集与导出方案.md) | 🟢 | [1:1] | §3 架构 · §5 采集清单 · §9 开销硬约束 · §15.2 实施清单 · §15.3 排查速查表。帧采样换 FrameMetrics/JankStats，导出换 SAF | M5 |
 | [v1.0.8 掉帧与空白修复](<./03-performance/TiebaPura v1.0.8首页信息流掉帧问题和空白问题修复.md>) | 🗄 | [转译] | 带走「特征桶占位估算（图数 + 标题行 + 摘要行）」 | M2 |
@@ -228,3 +228,4 @@ Android 侧暂无冻结交付文档。上游 `06-archive/` 的排序重构 v1.11
 | 2026-12-18 | **开源准备第一批落地**（方案 C 定稿，见 [开源发布流程](<./05-release/TiebaPura 开源发布流程（Android 端）.md>)）：根目录新增 `LICENSE`（GPL-3.0，与鸿蒙仓同文）/ `README.md`（双端导航 + 致谢 5 行）/ `NOTICE.md`（依赖 + 运行时内容源）；`.gitignore` 补齐（backup / tools / plan / shots / 签名材料等红线）；Gradle Wrapper 9.6.0 入库；**内置离线表情包下架**（`assets/emoji` 122 张移 `backup/emoji_offline_20261218/`，EmojiLoader 网络路径接管，素材不再随包分发）；鸿蒙仓 README 加平台导航与表情来源致谢；应用内「联系我们」改双端仓库并列 |
 | 2026-12-18 | **开源准备第二批（公开化）**：全库敏感信息扫描清理（`03-deprecated.md` 2 处 / 本索引 1 处本机路径改上游仓库 URL；私有索引快照存 `backup/docs_README_private_20261218.md`）；**canonical 隐私政策补 §1.4 Android 权限表 / §六 WebDAV 说明 / 附录 B 行**（应用内政策同步修正权限清单与 Manifest 一致，非实质变更不 bump 政策版本）；`PRIVACY.md` 改为上游同步快照；新增 `.github/workflows/release.yml`（tag v* → 版本注入 → assembleDebug → Release 双端互链）；git 初始化首提交 + 建远端 `TiebaPura-Android` 推送 |
 | 2026-12-18 | **独立更新口径 + 应用内致谢页 + v2.0.4 首发**：发版改**安卓单仓模式**（自定版本线、Release 仅 APK、正文带鸿蒙仓链接；取消双仓同名 tag 同步），流程文档 §一/§五/§六 同步收敛；`OssLicensesScreen` 开源引用与致谢页落地（随包依赖 6 项 / 参考项目 5 项 / GPL 合规说明，与 NOTICE·README 三处同源维护，设置页入口）；`gradle.properties` 提升至 v2.0.4（versionCode 20004），tag 触发 CI 自动发版 |
+| 2026-12-19 | **卡片宫格图无感秒加载（Android 实现）**（详见 [图片加载治理 §10](./03-performance/图片加载治理.md#img-10b)）：① `ThreadCard` / `TpAsyncImage` 去掉人为延迟——删整卡等齐揭示（`revealed`/`readyFlags`/160ms）与宫格 `index*60ms` 错峰，`paused`/`startDelayMs`/`visible` 降级为兼容参数不再进 `produceState` key，删 150ms 滚动延迟，淡入 90ms 且缓存命中当帧出图；② 新增 `CardListImagePrefetcher` 持续预取（可见区 + 后 6 项，滚动中推进），接入首页推荐/关注、吧主页、吧内搜索、精选分类（后三者此前无图片预取）；③ `ImageCache` 共享在途下载改进程级 scope + `inFlightWaiters` 计数，单方取消不再把同 key 其它等待者判成失败，仅最后等待者且非预取才取消真实请求；`prefetch` 去重 key 改用改写后的真实缓存 key；④ 未做：低清小图过渡（按约定保留灰底→真图）。备份 `backup/card_fast_20261219/`；`assembleRelease` BUILD SUCCESSFUL 4m44s → zipalign + apksigner → 正式版 APK 装真机 `fecc4f78` Success；未测试（用户要求）。另：同日 `plan-移植方案.md` 私有日志按惯例记录 18.24 平板回复单列；§10 为公开文档中 Android 实现转译口径 |

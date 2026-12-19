@@ -61,7 +61,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
-import com.tiebapura.app.data.image.ImageCache
 import com.tiebapura.app.data.SettingsStore
 import com.tiebapura.app.data.repository.FollowFeedStore
 import com.tiebapura.app.data.repository.FollowForum
@@ -80,7 +79,7 @@ import com.tiebapura.app.data.repository.HomeThread
 import com.tiebapura.app.data.repository.ProfileRepository
 import com.tiebapura.app.ui.PageShell
 import com.tiebapura.app.ui.component.ThreadCard
-import com.tiebapura.app.ui.component.cardDisplayImageUrl
+import com.tiebapura.app.ui.component.CardListImagePrefetcher
 import com.tiebapura.app.ui.component.TpBottomBar
 import com.tiebapura.app.ui.theme.Breakpoint
 import com.tiebapura.app.ui.theme.ProgressiveTopBarMaterial
@@ -735,82 +734,21 @@ fun HomeScreen(
     // 卡宽 = (屏宽 - 左右 16×2 - 列间距 12×(列数-1)) / 列数
     val cardWidthDp = ((screenWidthDp - 32 - (columns - 1) * 12) / columns).coerceAtLeast(80)
 
-    // 推荐：停稳后预取下一页数据 + 下一屏图片
-    val gridWidthPx = with(LocalDensity.current) {
-        (((cardWidthDp - 32 - 12) / 3).coerceAtLeast(16)).dp.roundToPx()
-    }
-    val singleWidthPx = with(LocalDensity.current) { cardWidthDp.dp.roundToPx() }
-    val avatarWidthPx = with(LocalDensity.current) { 36.dp.roundToPx() }
+    // 推荐：停稳后补下一页数据（图片预取已由 FeedPage 的 CardListImagePrefetcher 持续负责，
+    // 不再等停手、不再滚动开始就丢弃排队预取）
     LaunchedEffect(recGrid) {
         snapshotFlow { recGrid.isScrollInProgress }
             .collect { scrolling ->
-                if (scrolling) {
-                    // 滚动开始：丢弃尚未开始的排队预取，把图片并发槽/带宽让给可见图
-                    ImageCache.cancelPendingPrefetch()
-                    return@collect
-                }
+                if (scrolling) return@collect
                 delay(300)
                 val info = recGrid.layoutInfo
                 val last = info.visibleItemsInfo.lastOrNull()?.index ?: return@collect
-                // 停歇预取：剩 10 条就发（恢复原阈值；我之前收紧到 4 条并加节流，是改坏加载更多的原因之一）
                 if (recUi.hasMore && !recUi.loading && recUi.items.isNotEmpty() &&
                     last >= recUi.items.size - 10
                 ) {
                     loadRecommend(recUi.page + 1, refresh = false)
                 }
-                val end = minOf(last + 9, recUi.items.size - 1)
-                for (i in (last + 1)..end) {
-                    val t = recUi.items.getOrNull(i) ?: continue
-                    val count = minOf(if (i <= last + 3) 3 else 1, t.images.size)
-                    for (idx in 0 until count) {
-                        // 与 ThreadCard 显示**同源**（单图=大图 / 多图=缩略档优先），否则缓存 key 对不上会白下一份
-                        val url = cardDisplayImageUrl(t, idx)
-                        if (url.isEmpty()) continue
-                        val widthPx = if (t.images.size == 1) singleWidthPx else gridWidthPx
-                        ImageCache.prefetch(url, targetWidthPx = widthPx)
-                    }
-                    if (t.authorAvatar.isNotEmpty()) {
-                        ImageCache.prefetch(t.authorAvatar, targetWidthPx = avatarWidthPx, allowPlaceholder = true)
-                    }
-                }
             }
-    }
-
-    // 首屏/换表后**按顺序**预取当前可见区：让第一列先出图，而不是一屏 36 张一起抢带宽。
-    // 关键修复：key 用首个 tid（追加下一页不触发），遍历范围只限当前可见窗口 first..last，
-    // 不再每次 items.size 变化就从第 0 条重扫全表（旧实现会在深页反复重下已滚过的旧图，
-    // 占满 8 个预取槽与图片并发、挤掉当前屏 LRU，导致宫格图很久才出）。
-    LaunchedEffect(recUi.items.firstOrNull()?.tid) {
-        val items = recUi.items
-        if (items.isEmpty()) return@LaunchedEffect
-        var info = recGrid.layoutInfo
-        var tries = 0
-        while (info.visibleItemsInfo.isEmpty() && tries < 5) {
-            delay(32)
-            info = recGrid.layoutInfo
-            tries++
-        }
-        val vis = info.visibleItemsInfo
-        if (vis.isEmpty()) return@LaunchedEffect
-        val firstIdx = vis.minOf { it.index }
-        val lastIdx = vis.maxOf { it.index }
-        val end = minOf(lastIdx, items.size - 1)
-        for (i in firstIdx..end) {
-            val t = items.getOrNull(i) ?: continue
-            val count = minOf(if (t.images.size == 1) 1 else 3, t.images.size)
-            for (idx in 0 until count) {
-                val url = cardDisplayImageUrl(t, idx)
-                if (url.isEmpty()) continue
-                ImageCache.prefetch(
-                    url,
-                    targetWidthPx = if (t.images.size == 1) singleWidthPx else gridWidthPx,
-                )
-            }
-            if (t.authorAvatar.isNotEmpty()) {
-                ImageCache.prefetch(t.authorAvatar, targetWidthPx = avatarWidthPx, allowPlaceholder = true)
-            }
-            if (i - firstIdx >= 3) delay(40) // 前 3 张立刻发，其余轻微错峰
-        }
     }
 
     // ---------------------------------------------------------------- 布局 / 对向平移
@@ -1021,6 +959,14 @@ private fun FeedPage(
     val scope = rememberCoroutineScope()
     val actionRepo = remember { PostActionRepository() }
     var likeBusy by remember { mutableStateOf(false) }
+
+    // 持续图片预取：首屏可见 + 下一屏，滚动中不等停手（推荐/关注双 feed 共用）
+    CardListImagePrefetcher(
+        gridState = gridState,
+        threads = { ui.items },
+        cardWidthDp = cardWidthDp,
+        listKey = ui.items.size,
+    )
 
     // 帖子点赞（对齐鸿蒙 HomeTab.handleLike）：乐观更新 ±1，失败回滚 + toast，防连点
     fun toggleLike(thread: HomeThread) {

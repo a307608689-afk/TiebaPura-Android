@@ -81,7 +81,6 @@ import com.tiebapura.app.data.repository.AutoSignController
 import com.tiebapura.app.data.repository.FollowForum
 import com.tiebapura.app.data.repository.FollowForumCache
 import com.tiebapura.app.data.repository.FollowForumRepository
-import com.tiebapura.app.data.repository.ForumSignStore
 import com.tiebapura.app.data.repository.HistoryStore
 import com.tiebapura.app.ui.PageShell
 import com.tiebapura.app.ui.component.AvatarPlaceholder
@@ -169,9 +168,6 @@ fun ForumsScreen(
     var pinned by remember { mutableStateOf(SettingsStore.pinnedForums()) }
     var showSort by remember { mutableStateOf(false) }
     var menuTarget by remember { mutableStateOf<FollowForum?>(null) }
-    // 今日已签集合（ForumSignStore 本地真源；接口 is_sign 字段实测不可靠，故不参与判定）
-    var signedToday by remember { mutableStateOf(ForumSignStore.loadSignedTodaySet()) }
-
     // ---- 我的足迹（M5 B2，对齐鸿蒙 ForumsTab 足迹区块）----
     val haptic = LocalHapticFeedback.current
     var recentForums by remember { mutableStateOf<List<RecentForum>>(emptyList()) }
@@ -238,7 +234,6 @@ fun ForumsScreen(
             .onSuccess { fresh ->
                 list = fresh
                 error = null
-                signedToday = ForumSignStore.loadSignedTodaySet()
                 FollowForumCache.save(fresh)
                 // 关注列表就绪后复核足迹头像（可用关注吧头像补齐历史里没存头像的项）
                 loadRecentForums()
@@ -250,13 +245,12 @@ fun ForumsScreen(
         loading = false
     }
 
-    // 一键签到结果合并：按 token 就地打勾（免整表刷新），并刷新本地今日已签集合
+    // 一键签到结果合并：按 token 就地打勾（免整表刷新）
     val signUi by AutoSignController.ui.collectAsState()
     LaunchedEffect(signUi.resultToken) {
         if (signUi.resultToken > 0 && signUi.signedNames.isNotEmpty()) {
             val done = signUi.signedNames.toSet()
             list = list.map { if (it.forumName in done) it.copy(isSign = true) else it }
-            signedToday = ForumSignStore.loadSignedTodaySet()
             FollowForumCache.save(list)
         }
     }
@@ -450,7 +444,6 @@ fun ForumsScreen(
                     ForumCard(
                         forum = forum,
                         pinned = forum.forumName in pinned,
-                        signed = forum.isSign || forum.forumName in signedToday,
                         onClick = {
                             // 转场期间预取该吧首拉+作者校准（进页时大半就绪，掩盖「第一次打开等一会」）
                             com.tiebapura.app.ui.page.ThreadListPrefetch.start(forum.forumName)
@@ -836,7 +829,6 @@ private fun RoundIcon(
 private fun ForumCard(
     forum: FollowForum,
     pinned: Boolean,
-    signed: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -881,23 +873,16 @@ private fun ForumCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        listOfNotNull(
-                            forum.levelName.takeIf { it.isNotEmpty() },
-                            "Lv.${forum.level}".takeIf { forum.level > 0 },
-                        ).joinToString(" · "),
-                        fontSize = fs(11),
-                        color = colors.textTertiary,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    // 签到态点（对齐鸿蒙 ☑ brand 色 11sp）：ForumSignStore 本地真源
-                    if (signed) {
-                        Spacer(Modifier.width(Spacing.sm))
-                        Text("☑", fontSize = fs(11), color = colors.brand)
-                    }
-                }
+                Text(
+                    listOfNotNull(
+                        forum.levelName.takeIf { it.isNotEmpty() },
+                        "Lv.${forum.level}".takeIf { forum.level > 0 },
+                    ).joinToString(" · "),
+                    fontSize = fs(11),
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (pinned) {
                 Text("置顶", fontSize = fs(10), color = colors.brand)

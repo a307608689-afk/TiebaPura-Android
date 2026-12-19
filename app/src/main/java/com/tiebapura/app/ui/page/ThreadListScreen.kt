@@ -101,6 +101,7 @@ import com.tiebapura.app.ui.component.OptionSheet
 import com.tiebapura.app.ui.component.ReplyNoticeOverlay
 import com.tiebapura.app.ui.component.TpAsyncImage
 import com.tiebapura.app.ui.component.ThreadCard
+import com.tiebapura.app.ui.component.CardListImagePrefetcher
 import com.tiebapura.app.ui.theme.BottomShade
 import com.tiebapura.app.ui.theme.GlassCapsule
 import com.tiebapura.app.ui.theme.Motion
@@ -1421,6 +1422,16 @@ private fun SortGrid(
         if (key == currentKey) onAtTopChanged(atTop)
     }
 
+    // 持续图片预取（吧主页此前完全没有）：吧头 1 项 + 可选置顶卡 1 项 → 网格下标偏移
+    val prefetchOffset = 1 + if (list.any { it.isTop }) 1 else 0
+    CardListImagePrefetcher(
+        gridState = state,
+        threads = { list.filter { !it.isTop } },
+        cardWidthDp = cardWidthDp,
+        listKey = version to key,
+        indexOffset = prefetchOffset,
+    )
+
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(columns),
         state = state,
@@ -1835,6 +1846,14 @@ private fun SearchResultsContent(
             onLoadMore()
         }
     }
+    // 持续图片预取（吧内搜索结果）
+    CardListImagePrefetcher(
+        gridState = state,
+        threads = { results },
+        cardWidthDp = cardWidthDp,
+        listKey = results.size,
+        indexOffset = 0,
+    )
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(columns),
         state = state,

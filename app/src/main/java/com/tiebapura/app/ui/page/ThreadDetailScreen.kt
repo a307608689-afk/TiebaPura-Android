@@ -2485,77 +2485,49 @@ private fun DetailCommentRow(
                 val r = rowRect
                 onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
             },
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         // 头部结构与 DetailFloorCard 同构：头像顶对齐 + 名称/信息列 + 点赞在行尾顶部
         Row(verticalAlignment = Alignment.Top) {
             DetailAvatar(comment.authorAvatar, comment.author, 36, comment.authorId)
             Spacer(Modifier.width(Spacing.sm))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        comment.author.ifEmpty { "贴吧用户" },
+                        fontSize = fs(15),
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .tpClickable(RoundedCornerShape(4.dp)) {
+                                UserProfileEntry.detailHandler?.invoke(comment.authorId, comment.author)
+                            },
+                    )
+                    if (comment.level > 0) LevelBadge(comment.level)
+                    if (comment.isAuthor) {
                         Text(
-                            comment.author.ifEmpty { "贴吧用户" },
-                            fontSize = fs(15),
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            "楼主",
+                            fontSize = fs(10),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .weight(1f, fill = false)
-                                .tpClickable(RoundedCornerShape(4.dp)) {
-                                    UserProfileEntry.detailHandler?.invoke(comment.authorId, comment.author)
-                                },
+                                .background(colors.brand, RoundedCornerShape(Radius.sm))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
                         )
-                        if (comment.level > 0) LevelBadge(comment.level)
-                        if (comment.isAuthor) {
-                            Text(
-                                "楼主",
-                                fontSize = fs(10),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .background(colors.brand, RoundedCornerShape(Radius.sm))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                    val meta = buildString {
-                        if (comment.createTime.isNotEmpty()) append(comment.createTime)
-                        if (comment.floor > 0) {
-                            if (isNotEmpty()) append(" · ")
-                            append("楼${comment.floor}")
-                        }
-                    }
-                    if (meta.isNotEmpty()) {
-                        Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
-                    RichText(
-                        fragments = comment.fragments,
-                        fallbackText = comment.content.ifEmpty { "（无文字内容）" },
-                        fontSize = 16,
-                        lineHeight = 26,
-                        textColor = colors.textPrimary,
-                        modifier = Modifier.fillMaxWidth(),
-                        onLinkClick = onLinkClick,
-                        onLongPress = onCopy,
-                        onMemeLongPress = onMemeLongPress,
-                        onTap = {
-                            val r = rowRect
-                            onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
-                        },
-                    )
+                val meta = buildString {
+                    if (comment.createTime.isNotEmpty()) append(comment.createTime)
+                    if (comment.floor > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("楼${comment.floor}")
+                    }
                 }
-                if (comment.images.isNotEmpty()) {
-                    DetailImageGrid(
-                        images = comment.images,
-                        cellHeight = cellHeight,
-                        singlePreview = true,
-                        host = MorphHost.SUBPOST,
-                        ownerId = comment.commentId,
-                        onImageClick = onImageClick,
-                    )
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = fs(11), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Row(
@@ -2578,6 +2550,40 @@ private fun DetailCommentRow(
                     fontWeight = FontWeight.Medium,
                     color = if (comment.isLiked) colors.brand else colors.textSecondary,
                     maxLines = 1,
+                )
+            }
+        }
+        // 正文/图片挪到头部行下方，左侧仍与昵称列同线（头像宽 36 + 间距 8 = 44dp），右侧不再被点赞栏挤窄，
+        // 右边缘与楼层正文通栏对齐
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 36.dp + Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            if (hasVisibleText(comment.fragments, comment.content) || comment.images.isEmpty()) {
+                RichText(
+                    fragments = comment.fragments,
+                    fallbackText = comment.content.ifEmpty { "（无文字内容）" },
+                    fontSize = 16,
+                    lineHeight = 26,
+                    textColor = colors.textPrimary,
+                    modifier = Modifier.fillMaxWidth(),
+                    onLinkClick = onLinkClick,
+                    onLongPress = onCopy,
+                    onMemeLongPress = onMemeLongPress,
+                    onTap = {
+                        val r = rowRect
+                        onReply(if (r != null) PreviewRect(r.left, r.top, r.width, r.height) else null)
+                    },
+                )
+            }
+            if (comment.images.isNotEmpty()) {
+                DetailImageGrid(
+                    images = comment.images,
+                    cellHeight = cellHeight,
+                    singlePreview = true,
+                    host = MorphHost.SUBPOST,
+                    ownerId = comment.commentId,
+                    onImageClick = onImageClick,
                 )
             }
         }

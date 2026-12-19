@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tiebapura.app.data.SettingsStore
 import com.tiebapura.app.data.repository.HomeCache
+import com.tiebapura.app.ui.theme.Breakpoint
 import com.tiebapura.app.ui.theme.DarkSwitch
 import com.tiebapura.app.ui.theme.FontSizeSwitch
 import com.tiebapura.app.ui.theme.Radius
@@ -65,6 +70,7 @@ import com.tiebapura.app.ui.theme.Spacing
 import com.tiebapura.app.ui.theme.TpIcons
 import com.tiebapura.app.ui.theme.TpTheme
 import com.tiebapura.app.ui.theme.fs
+import com.tiebapura.app.ui.theme.rememberFormFactor
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -184,9 +190,31 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
         }
     }
 
+    // 大屏/横屏适配（对齐鸿蒙 Onboarding 2026-12-19 d72b5ea）：形态闸门 + 宽度 ≥ sm(600) + 宽 > 高。
+    // 手机竖屏逐像素原值不变（isWideLandscape=false 走原分支）。Android 改 `config.screenWidthDp`
+    // 直接读窗口尺寸，转屏/折叠展开 Compose 自动重组（Manifest 已声明 configChanges），无需手算。
+    val form = rememberFormFactor()
     val widthDp = config.screenWidthDp
-    val cardWidth = minOf(400.dp, maxOf((widthDp - 32).dp, 260.dp))
-
+    val heightDp = config.screenHeightDp
+    val isWideLandscape = form.isSplitMode()
+    val isWideThreeCol = isWideLandscape && widthDp >= Breakpoint.MD
+    val cardWidth = if (isWideLandscape) {
+        minOf(1000.dp, maxOf((widthDp - 64).dp, 260.dp))
+    } else {
+        minOf(400.dp, maxOf((widthDp - 32).dp, 260.dp))
+    }
+    val barWidth = if (isWideLandscape) {
+        minOf(480.dp, maxOf((widthDp - 64).dp, 260.dp))
+    } else {
+        cardWidth
+    }
+    // 装饰光斑：横屏按内容宽缩放并避让居中（对齐鸿蒙 blobMainSize/blobSubSize 与横屏 x/y）
+    val blobMainSize = if (isWideLandscape) 420.dp else 300.dp
+    val blobSubSize = if (isWideLandscape) 320.dp else 240.dp
+    val blobMainX = if (isWideLandscape) (widthDp - 420 - 40).dp else ((widthDp - 300) / 2).dp
+    val blobMainY = if (isWideLandscape) 70.dp else 110.dp
+    val blobSubX = if (isWideLandscape) 48.dp else (-60).dp
+    val blobSubY = if (isWideLandscape) (heightDp - 340).dp else 430.dp
     fun stepTitle(): String = when (step) {
         0 -> "欢迎使用 TiebaPura"
         1 -> "认识 TiebaPura"
@@ -211,18 +239,19 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
             },
     ) {
         // 装饰光斑层（垫出主体卡的磨砂观感；不拦截触摸）
+        // 横屏：主光斑改到右侧避让居中卡片、副光斑移到左下；手机竖屏原位置不变。
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
-                    .offset(x = ((widthDp - 300) / 2).dp, y = 110.dp)
-                    .size(300.dp)
+                    .offset(x = blobMainX, y = blobMainY)
+                    .size(blobMainSize)
                     .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(if (colors.bg == colors.bg) Color(0x1F3173FF) else Color(0x2E3173FF), Color(0x003173FF)))),
+                    .background(Brush.radialGradient(listOf(Color(0x1F3173FF), Color(0x003173FF)))),
             )
             Box(
                 Modifier
-                    .offset(x = (-60).dp, y = 430.dp)
-                    .size(240.dp)
+                    .offset(x = blobSubX, y = blobSubY)
+                    .size(blobSubSize)
                     .clip(CircleShape)
                     .background(Brush.radialGradient(listOf(Color(0x1A3173FF), Color(0x003173FF)))),
             )
@@ -235,6 +264,9 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
                     step = prevStep,
                     anim = false,
                     cardWidth = cardWidth,
+                    isWideLandscape = isWideLandscape,
+                    isWideThreeCol = isWideThreeCol,
+                    onOpenPrivacyFull = { showPrivacyFull = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { translationX = outOff.value / 100f * size.width },
@@ -244,6 +276,9 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
                 step = step,
                 anim = true,
                 cardWidth = cardWidth,
+                isWideLandscape = isWideLandscape,
+                isWideThreeCol = isWideThreeCol,
+                onOpenPrivacyFull = { showPrivacyFull = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { translationX = inOff.value / 100f * size.width },
@@ -251,19 +286,27 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
         }
 
         // 标题带（静态壳，内容随 step 刷新；第 2~4 页右上角「跳过」）
+        // 横屏：外层居中容器 + 内层与主体卡同宽 → 标题左缘 / 跳过右缘与卡片左右缘对齐（对齐鸿蒙 onbTitleBar）；
+        // 手机竖屏 cardWidth = 屏宽 − 32，与改动前左右 16dp 内距逐像素等价。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = Spacing.lg, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(stepTitle(), fontSize = fs(20), fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1)
-                Text(stepSubtitle(), fontSize = fs(13), color = colors.textSecondary, maxLines = 1)
-            }
-            if (step >= 1) {
-                OnbCapsuleButton(label = "跳过", primary = false, minW = 64.dp) { finishToMain() }
+            Row(
+                modifier = if (isWideLandscape) Modifier.width(cardWidth) else Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stepTitle(), fontSize = fs(20), fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1)
+                    Text(stepSubtitle(), fontSize = fs(13), color = colors.textSecondary, maxLines = 1)
+                }
+                if (step >= 1) {
+                    OnbCapsuleButton(label = "跳过", primary = false, minW = 64.dp) { finishToMain() }
+                }
             }
         }
 
@@ -291,7 +334,7 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
                 }
             }
             Row(
-                modifier = Modifier.fillMaxWidth().widthIn(max = cardWidth),
+                modifier = Modifier.fillMaxWidth().widthIn(max = barWidth),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -319,6 +362,13 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
 
     // 收尾离场由根 Box 的 graphicsLayer(leaveT) 承担
 
+    // 重放入口返回键：重放态先关指引（不退出应用）；首启态返回键不生效（合规：必须显式表态）
+    // 链式顺序：弹窗打开时 OnbOverlay 内部的 BackHandler 后注册、优先消费返回 → 先关弹窗再退出引导。
+    if (replay) {
+        BackHandler { finishToMain() }
+    }
+    // 完整《隐私政策》弹窗挂根级（对齐「弹窗盖在所有内容之上」）：放在底栏/标题带之后绘制，
+    // 不被底栏浮层（不同意 / 同意并继续）遮挡、不被滚动容器裁剪、不随步骤切换平移。
     if (showPrivacyFull) {
         OnbPrivacyFullDialog(
             onOpenOnline = {
@@ -327,31 +377,45 @@ fun OnboardingScreen(replay: Boolean = false, onFinish: () -> Unit) {
             onDismiss = { showPrivacyFull = false },
         )
     }
-    // 重放入口返回键：重放态先关指引（不退出应用）；首启态返回键不生效（合规：必须显式表态）
-    if (replay) {
-        BackHandler { finishToMain() }
-    }
 }
 
 /** 单步内容层（滚动区；`anim=false` 为退场层，不播进场动画） */
 @Composable
-private fun OnbStepLayer(step: Int, anim: Boolean, cardWidth: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+private fun OnbStepLayer(
+    step: Int,
+    anim: Boolean,
+    cardWidth: androidx.compose.ui.unit.Dp,
+    isWideLandscape: Boolean,
+    isWideThreeCol: Boolean,
+    onOpenPrivacyFull: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = TpTheme.colors
+    // 横竖档位切换时滚动位置回顶（防停在半截滚动位；对齐鸿蒙 `nowWide !== wasWide` 分支）。
+    // 首帧 lastWide 初始化为当前档位 → 不触发；仅横↔竖切换才 scrollTo(0)，手机竖屏全程零行为变化。
+    val scroll = rememberScrollState()
+    var lastWide by remember { mutableStateOf(isWideLandscape) }
+    LaunchedEffect(isWideLandscape) {
+        if (lastWide != isWideLandscape) {
+            lastWide = isWideLandscape
+            scroll.scrollTo(0)
+        }
+    }
     Box(modifier) {
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .statusBarsPadding()
                 .padding(top = 72.dp, bottom = 140.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.width(cardWidth)) {
                 when (step) {
-                    0 -> OnbPrivacyBody(anim)
-                    1 -> OnbIntroBody(anim)
-                    2 -> OnbSettingsBody(anim)
-                    else -> OnbReadingBody(anim)
+                    0 -> OnbPrivacyBody(anim, isWideLandscape, onOpenPrivacyFull)
+                    1 -> OnbIntroBody(anim, isWideLandscape)
+                    2 -> OnbSettingsBody(anim, isWideThreeCol)
+                    else -> OnbReadingBody(anim, isWideThreeCol)
                 }
             }
         }
@@ -385,11 +449,12 @@ private fun OnbStagger(delayMs: Int, anim: Boolean, key: Any?, content: @Composa
 // ===== 第 1 页 · 隐私政策 =====
 
 @Composable
-private fun OnbPrivacyBody(anim: Boolean) {
+private fun OnbPrivacyBody(anim: Boolean, wideLandscape: Boolean, onOpenFull: () -> Unit) {
     val colors = TpTheme.colors
-    val context = LocalContext.current
-    var showFull by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
+    // 完整《隐私政策》弹窗改由根级 showPrivacyFull 承载（不再在步内局部开关，避免被底栏盖住 / 被滚动裁剪）
+    // 横屏双栏：左 = intro + 脚注说明（窄栏控行宽），右 = 隐私要点白卡（5 条 + 链接整行）；
+    // 手机竖屏 / 平板竖屏走原单列（原实现逐像素不变）。
+    val intro: @Composable () -> Unit = {
         OnbStagger(55, anim, "p0") {
             Text(
                 buildString {
@@ -403,7 +468,8 @@ private fun OnbPrivacyBody(anim: Boolean) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        Spacer(Modifier.height(Spacing.md))
+    }
+    val points: @Composable () -> Unit = {
         OnbStagger(120, anim, "p1") {
             Column(
                 Modifier
@@ -427,7 +493,7 @@ private fun OnbPrivacyBody(anim: Boolean) {
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { showFull = true }
+                        ) { onOpenFull() }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -436,38 +502,50 @@ private fun OnbPrivacyBody(anim: Boolean) {
                 }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        OnbStagger(170, anim, "p2") {
-            Text(
-                "点击「同意并继续」表示您已阅读并同意上述政策；若不同意，您将无法使用本应用。",
-                fontSize = fs(12),
-                color = colors.textTertiary,
-                lineHeight = fs(20),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        OnbStagger(210, anim, "p3") {
-            Text(
-                "生效日期 / 最后更新：2026 年 9 月 11 日 · 政策版本 v$PRIVACY_POLICY_VERSION",
-                fontSize = fs(11),
-                color = colors.textTertiary,
-                lineHeight = fs(18),
-                modifier = Modifier.fillMaxWidth(),
-            )
+    }
+    val footnotes: @Composable () -> Unit = {
+        Column {
+            Spacer(Modifier.height(14.dp))
+            OnbStagger(170, anim, "p2") {
+                Text(
+                    "点击「同意并继续」表示您已阅读并同意上述政策；若不同意，您将无法使用本应用。",
+                    fontSize = fs(12),
+                    color = colors.textTertiary,
+                    lineHeight = fs(20),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            OnbStagger(210, anim, "p3") {
+                Text(
+                    "生效日期 / 最后更新：2026 年 9 月 11 日 · 政策版本 v$PRIVACY_POLICY_VERSION",
+                    fontSize = fs(11),
+                    color = colors.textTertiary,
+                    lineHeight = fs(18),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
-    if (showFull) {
-        OnbPrivacyFullDialog(
-            onOpenOnline = {
-                runCatching {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_POLICY_URL)))
-                }.onFailure {
-                    android.widget.Toast.makeText(context, "打开失败，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDismiss = { showFull = false },
-        )
+    if (wideLandscape) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) {
+                intro()
+                footnotes()
+            }
+            Column(Modifier.weight(1f)) { points() }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth()) {
+            intro()
+            Spacer(Modifier.height(Spacing.md))
+            points()
+            footnotes()
+        }
     }
 }
 
@@ -489,13 +567,40 @@ private fun OnbBullet(text: String) {
 // ===== 第 2 页 · 产品介绍 =====
 
 @Composable
-private fun OnbIntroBody(anim: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-        OnbFeatureRow(TpIcons.Sun, "沉浸光感界面", "官方级磨砂玻璃质感", kind = 0, delay = 100, anim = anim)
-        OnbFeatureRow(TpIcons.Send, "看帖更快", "预取与图片加速", kind = 1, delay = 140, anim = anim)
-        OnbFeatureRow(TpIcons.Grid, "全形态适配", "手机、平板、折叠屏", kind = 2, delay = 180, anim = anim)
-        OnbFeatureRow(TpIcons.Folder, "收藏分类", "像文件夹一样整理收藏", kind = 4, delay = 420, anim = anim)
-        OnbFeatureRow(TpIcons.Refresh, "云同步", "多设备备份与同步", kind = 3, delay = 500, anim = anim, hint = "设置 → 数据同步中开启")
+private fun OnbIntroBody(anim: Boolean, wideLandscape: Boolean) {
+    if (wideLandscape) {
+        // 横屏 2 列网格（2 + 2 + 1）：单卡宽度收敛，整块一屏放下（对齐鸿蒙 introBody 横屏分支）
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    OnbFeatureRow(TpIcons.Sun, "沉浸光感界面", "官方级磨砂玻璃质感", kind = 0, delay = 100, anim = anim)
+                }
+                Column(Modifier.weight(1f)) {
+                    OnbFeatureRow(TpIcons.Send, "看帖更快", "预取与图片加速", kind = 1, delay = 140, anim = anim)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    OnbFeatureRow(TpIcons.Grid, "全形态适配", "手机、平板、折叠屏", kind = 2, delay = 180, anim = anim)
+                }
+                Column(Modifier.weight(1f)) {
+                    OnbFeatureRow(TpIcons.Folder, "收藏分类", "像文件夹一样整理收藏", kind = 4, delay = 420, anim = anim)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    OnbFeatureRow(TpIcons.Refresh, "云同步", "多设备备份与同步", kind = 3, delay = 500, anim = anim, hint = "设置 → 数据同步中开启")
+                }
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            OnbFeatureRow(TpIcons.Sun, "沉浸光感界面", "官方级磨砂玻璃质感", kind = 0, delay = 100, anim = anim)
+            OnbFeatureRow(TpIcons.Send, "看帖更快", "预取与图片加速", kind = 1, delay = 140, anim = anim)
+            OnbFeatureRow(TpIcons.Grid, "全形态适配", "手机、平板、折叠屏", kind = 2, delay = 180, anim = anim)
+            OnbFeatureRow(TpIcons.Folder, "收藏分类", "像文件夹一样整理收藏", kind = 4, delay = 420, anim = anim)
+            OnbFeatureRow(TpIcons.Refresh, "云同步", "多设备备份与同步", kind = 3, delay = 500, anim = anim, hint = "设置 → 数据同步中开启")
+        }
     }
 }
 
@@ -703,13 +808,13 @@ private fun OnbIllusCollect() {
 // ===== 第 3 页 · 个性化设置 =====
 
 @Composable
-private fun OnbSettingsBody(anim: Boolean) {
+private fun OnbSettingsBody(anim: Boolean, wideThreeCol: Boolean) {
     val colors = TpTheme.colors
     var selDark by remember { mutableIntStateOf(if (SettingsStore.followSystemDark()) 0 else if (SettingsStore.darkMode()) 2 else 1) }
     var selImmersive by remember { mutableStateOf(SettingsStore.immersiveRead()) }
     var selForumSort by remember { mutableIntStateOf(SettingsStore.forumDefaultSort()) }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-        // 深色模式（三档；选中即写入既有键，整页换肤演示）
+    // 深色模式（三档；选中即写入既有键，整页换肤演示）
+    val darkCard: @Composable () -> Unit = {
         OnbStagger(120, anim, "s0") {
             Column(
                 Modifier
@@ -733,8 +838,9 @@ private fun OnbSettingsBody(anim: Boolean) {
                 }
             }
         }
-
-        // 沉浸阅读（布尔开关映射；迷你对比示意）
+    }
+    // 沉浸阅读（布尔开关映射；迷你对比示意）
+    val immersiveCard: @Composable () -> Unit = {
         OnbStagger(170, anim, "s1") {
             Column(
                 Modifier
@@ -768,8 +874,9 @@ private fun OnbSettingsBody(anim: Boolean) {
                 }
             }
         }
-
-        // 吧主页默认进入
+    }
+    // 吧主页默认进入
+    val forumSortCard: @Composable () -> Unit = {
         OnbStagger(220, anim, "s2") {
             Column(
                 Modifier
@@ -788,6 +895,24 @@ private fun OnbSettingsBody(anim: Boolean) {
                     selForumSort = 1
                 }
             }
+        }
+    }
+    if (wideThreeCol) {
+        // 横屏三栏（≥840）：三张设置卡并排，单卡约 315vp，整块一屏放下免滚（对齐鸿蒙横屏三栏分支）
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) { darkCard() }
+            Column(Modifier.weight(1f)) { immersiveCard() }
+            Column(Modifier.weight(1f)) { forumSortCard() }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            darkCard()
+            immersiveCard()
+            forumSortCard()
         }
     }
 }
@@ -861,12 +986,12 @@ private fun OnbOptionRow(label: String, selected: Boolean, delay: Int, anim: Boo
 // ===== 第 4 页 · 内容与阅读 =====
 
 @Composable
-private fun OnbReadingBody(anim: Boolean) {
+private fun OnbReadingBody(anim: Boolean, wideThreeCol: Boolean) {
     val colors = TpTheme.colors
     var selOnlyFollow by remember { mutableStateOf(SettingsStore.onlyFollowForums()) }
     var fontLevel by remember { mutableIntStateOf(SettingsStore.fontSizeLevel().coerceIn(0, 5)) }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-        // 仅推荐关注的吧
+    // 仅推荐关注的吧
+    val onlyFollowCard: @Composable () -> Unit = {
         OnbStagger(120, anim, "r0") {
             Column(
                 Modifier
@@ -929,8 +1054,9 @@ private fun OnbReadingBody(anim: Boolean) {
                 }
             }
         }
-
-        // 字体大小：胶囊轨道 6 档 + 档位标签 + 真预览区（改档整页即时缩放）
+    }
+    // 字体大小：胶囊轨道 6 档 + 档位标签 + 真预览区（改档整页即时缩放）
+    val fontSizeCard: @Composable () -> Unit = {
         OnbStagger(170, anim, "r1") {
             Column(
                 Modifier
@@ -1006,6 +1132,22 @@ private fun OnbReadingBody(anim: Boolean) {
             }
         }
     }
+    if (wideThreeCol) {
+        // 横屏 ≥840：两张卡左右并排，单卡约 490vp，整块一屏放下（对齐鸿蒙 readingBody 横屏分支）
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1f)) { onlyFollowCard() }
+            Column(Modifier.weight(1f)) { fontSizeCard() }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            onlyFollowCard()
+            fontSizeCard()
+        }
+    }
 }
 
 // ===== 胶囊操作钮 =====
@@ -1073,22 +1215,34 @@ private fun OnbCapsuleButton(
 @Composable
 private fun OnbOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val colors = TpTheme.colors
+    val cfg = LocalConfiguration.current
+    val landscape = cfg.screenWidthDp > cfg.screenHeightDp
+    // 遮罩：竖屏原值 0.06 不动（保持既有观感）；横屏加深到 0.34 —— 横屏背景为白色两栏卡，
+    // 遮罩太淡时弹窗白卡与背景白卡肉眼连成一片（截图「像被裁一半」的观感根因）。
+    val scrimAlpha = if (landscape) 0.34f else 0.06f
+    // 横屏卡片宽度放宽到 560dp 封顶（大屏空间更大、行宽依然克制）；竖屏仍 400dp
+    val cardMaxW = if (landscape) 560.dp else 400.dp
     BackHandler { onDismiss() }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.06f))
+                .background(Color.Black.copy(alpha = scrimAlpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) { onDismiss() },
         )
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // 卡片居中层：横屏加系统栏避让（矮窗防卡片贴到状态栏 / 手势条）；竖屏保持原居中方式零变化
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (landscape) Modifier.systemBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp) else Modifier.padding(horizontal = 24.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(
                 Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = cardMaxW)
                     .fillMaxWidth()
                     .background(colors.bgElevated, RoundedCornerShape(32.dp))
                     .clickable(
@@ -1104,6 +1258,16 @@ private fun OnbOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 @Composable
 private fun OnbPrivacyFullDialog(onOpenOnline: () -> Unit, onDismiss: () -> Unit) {
     val colors = TpTheme.colors
+    // 正文滚动区高度：竖屏原值 420dp；横屏矮窗按「窗口高 − 系统栏 − 弹窗固定组件」收敛。
+    // 对齐鸿蒙 max(160, min(420, h - 300))，再扣掉状态栏/手势条 inset（横屏矮窗不再顶出屏幕）。
+    val cfg = LocalConfiguration.current
+    val ins = WindowInsets.systemBars.asPaddingValues()
+    val insetV = (ins.calculateTopPadding() + ins.calculateBottomPadding()).value
+    val scrollH = if (cfg.screenWidthDp > cfg.screenHeightDp) {
+        maxOf(120, minOf(420, (cfg.screenHeightDp - insetV - 300).toInt()))
+    } else {
+        420
+    }
     OnbOverlay(onDismiss = onDismiss) {
         Text("隐私政策", fontSize = fs(17), fontWeight = FontWeight.Medium, color = colors.textPrimary, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Text(
@@ -1117,7 +1281,7 @@ private fun OnbPrivacyFullDialog(onOpenOnline: () -> Unit, onDismiss: () -> Unit
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(420.dp)
+                .height(scrollH.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1203,6 +1367,13 @@ fun PrivacyGateScreen(onAgree: () -> Unit, onReject: () -> Unit) {
     val colors = TpTheme.colors
     val context = LocalContext.current
     var showFull by remember { mutableStateOf(false) }
+    // 正文滚动区高度：竖屏 / 手机原值 236dp；横屏矮窗按可用高度收敛（防卡片溢出屏幕顶部）
+    val gateCfg = LocalConfiguration.current
+    val gateScrollH = if (gateCfg.screenWidthDp > gateCfg.screenHeightDp) {
+        maxOf(120, minOf(236, gateCfg.screenHeightDp - 250))
+    } else {
+        236
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -1223,7 +1394,7 @@ fun PrivacyGateScreen(onAgree: () -> Unit, onReject: () -> Unit) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(236.dp)
+                    .height(gateScrollH.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
