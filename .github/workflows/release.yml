@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,7 +44,28 @@ jobs:
           -PTP_VERSION_CODE=${{ steps.ver.outputs.code }}
           --no-daemon --stacktrace
 
-      - name: Create release and upload APK
+      - name: Decode release keystore
+        if: env.KEYSTORE_BASE64 != ''
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+
+      - name: Build signed release APK
+        if: env.KEYSTORE_BASE64 != ''
+        env:
+          TP_KEYSTORE_FILE: ${{ runner.temp }}/keystore.jks
+          TP_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          TP_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          TP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: >
+          ./gradlew assembleRelease
+          -PTP_VERSION_NAME=${{ steps.ver.outputs.name }}
+          -PTP_VERSION_CODE=${{ steps.ver.outputs.code }}
+          --no-daemon --stacktrace
+
+      - name: Rename release APK
+        if: env.KEYSTORE_BASE64 != ''
+        run: cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/tiebapura-v${{ steps.ver.outputs.name }}-release.apk"
+
+      - name: Create release and upload APKs
         uses: softprops/action-gh-release@v2
         with:
           name: v${{ steps.ver.outputs.name }}
@@ -50,8 +73,11 @@ jobs:
           body: |
             本版本发布（v${{ steps.ver.outputs.name }}）
 
-            - Android APK：本页附件（debug 签名，可直接安装）
+            - Android APK：本页附件
+              - debug 签名（可直接安装、可调试）
+              - 正式版（R8 压缩，debug 证书签名）
             - 源码：本 tag 即完整对应源码（GPL-3.0）
             - 本项目另有 HarmonyOS 端：https://github.com/a307608689-afk/TiebaPura
           files: |
             app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/tiebapura-*-release.apk

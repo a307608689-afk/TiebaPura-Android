@@ -14,7 +14,7 @@
 | 版本线 | **独立更新（2026-12-18 拍板）**：安卓仓自定版本号，`versionCode = major×10000 + minor×100 + patch`（v2.0.4 → 20004）；**不要求与鸿蒙同 tag 同号**，鸿蒙仓按自身节奏演进、互不触发 |
 | 单端 hotfix | 不再需要专门后缀约定：各自版本线内自行 hotfix |
 | 发布模式 | **安卓单仓 Release（仅 APK）**：tag `v*` 触发 CI 构建，Release 正文带鸿蒙仓链接；鸿蒙仓**不建 Release**（HAP 不分发） |
-| 产物 | Android：CI 出 debug 签名 APK（后续可评估 secret 注入 keystore 出 release 签名）；HarmonyOS：**不随 Release 分发**（签名材料永不入库；需要 HAP 时自行本地构建） |
+| 产物 | Android：CI 出 **双 APK**——debug 签名包（可调试）+ 正式版 release 包（R8 压缩，debug 证书签名，与本地 `assembleRelease` 结果一致）；签名材料只走 GitHub secrets，永不入库。HarmonyOS：**不随 Release 分发**（需要 HAP 时自行本地构建） |
 | 商店 | **不上架**应用商店，仅 GitHub Releases 分发（软著 / 备案 / 政策双源托管等商店项全部不需要） |
 
 ## 二、引用标注规范（硬性）
@@ -70,6 +70,10 @@
 
 ## 六、发布操作手册（每个版本照此执行；独立更新单仓模式）
 
+前置（一次性）：在仓库 Settings → Secrets → Actions 配 4 个 secrets：
+`KEYSTORE_BASE64`（keystore 文件 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
+签名材料为作者本机的 debug keystore（绝不出现在仓库/文档中）；未配 secrets 时 workflow 只出 debug 包（签名步骤条件跳过）。
+
 ```text
 # 1) 定版本（示例 v2.0.4 → versionCode 20004）
 gradle.properties：TP_VERSION_NAME=2.0.4 / TP_VERSION_CODE=20004
@@ -80,14 +84,16 @@ git commit -m "chore(release): 版本号提升至 v2.0.4（versionCode 20004）"
 git push origin main
 git tag v2.0.4 && git push origin v2.0.4
 
-# 3) CI 自动构建并发布 Release（APK + 正文鸿蒙链接）；4) 验证 Actions 绿、产物与版本号
+# 3) CI 自动构建并发布 Release（debug + 正式版双 APK + 正文鸿蒙链接）；4) 验证 Actions 绿、产物与版本号
 ```
 
 Release 正文模板（workflow 自动生成）：
 
 ```markdown
 本版本发布（v2.0.4）
-- Android APK：本页附件（debug 签名，可直接安装）
+- Android APK：本页附件
+  - debug 签名（可直接安装、可调试）
+  - 正式版（R8 压缩，debug 证书签名）
 - 源码：本 tag 即完整对应源码（GPL-3.0）
 - 本项目另有 HarmonyOS 端：https://github.com/a307608689-afk/TiebaPura
 ```

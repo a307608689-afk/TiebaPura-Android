@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,6 +7,45 @@ plugins {
 
 val tpVersionCode = providers.gradleProperty("TP_VERSION_CODE").getOrElse("1").toInt()
 val tpVersionName = providers.gradleProperty("TP_VERSION_NAME").getOrElse("0.1.0")
+
+/** release 签名参数（= 产出 unsigned APK 的兜底） */
+data class TpReleaseSigning(
+    val storeFile: java.io.File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+/**
+ * release 签名配置：优先读本机 keystore.properties（不入库），否则读 CI 环境变量
+ * （TP_KEYSTORE_FILE / TP_KEYSTORE_PASSWORD / TP_KEY_ALIAS / TP_KEY_PASSWORD）。
+ * 两者都没有返回 null → 产出 unsigned APK（本地未配签名的默认行为不变）。
+ */
+fun tpReleaseSigning(): TpReleaseSigning? {
+    val ksFile = file("${rootDir}/keystore.properties").takeIf { it.exists() }
+    if (ksFile != null) {
+        val p = Properties()
+        ksFile.inputStream().use { p.load(it) }
+        val path = file(p.getProperty("storeFile"))
+        if (path.exists()) {
+            return TpReleaseSigning(
+                storeFile = path,
+                storePassword = p.getProperty("storePassword").orEmpty(),
+                keyAlias = p.getProperty("keyAlias").orEmpty(),
+                keyPassword = p.getProperty("keyPassword").orEmpty(),
+            )
+        }
+    }
+    val cf = System.getenv("TP_KEYSTORE_FILE")?.takeIf { it.isNotBlank() } ?: return null
+    val f = file(cf)
+    if (!f.exists()) return null
+    return TpReleaseSigning(
+        storeFile = f,
+        storePassword = System.getenv("TP_KEYSTORE_PASSWORD").orEmpty(),
+        keyAlias = System.getenv("TP_KEY_ALIAS").orEmpty(),
+        keyPassword = System.getenv("TP_KEY_PASSWORD").orEmpty(),
+    )
+}
 
 android {
     namespace = "com.tiebapura.app"
@@ -31,6 +72,25 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+    }
+
+    // 正式版签名：本地可配 keystore.properties；CI 用 TP_* 环境变量（secrets）注入；
+    // 都没有时不签名（产出 unsigned APK，不阻塞本地构建）
+    val releaseSigning = tpReleaseSigning()
+    if (releaseSigning != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseSigning.storeFile
+                storePassword = releaseSigning.storePassword
+                keyAlias = releaseSigning.keyAlias
+                keyPassword = releaseSigning.keyPassword
+            }
+        }
+        buildTypes {
+            named("release") {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

@@ -148,7 +148,12 @@ TP_VERSION_NAME=2.0.4
 ### 签名
 
 仓库**不含任何签名材料**（`.gitignore` 已排除 `*.jks` / `keystore.properties` / `*.p12` 等）。
-当前 `release` 构建产物为 unsigned APK；如需自签发布，请在本机创建 `keystore.properties` 与密钥库并自行接线（不要提交）。
+
+`release` 构建可选签名（不配则产出 unsigned APK）：
+
+- **本机**：在工程根目录建 `keystore.properties`（不入库），含 `storeFile` / `storePassword` / `keyAlias` / `keyPassword` 四个键；构建 `assembleRelease` 自动签名。
+- **CI**：GitHub Actions 通过 secrets（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`）注入，环境变量 `TP_KEYSTORE_FILE` 等由 workflow 传递。
+- 公开发布的正式版 APK 使用 debug 证书签名（与 HarmonyOS 端开源 HAP 口径一致：不上架商店，无需发布证书）；如需改用自签正式证书升级，见 [开源发布流程](docs/05-release/TiebaPura%20开源发布流程（Android%20端）.md)。
 
 ### 已知限制
 
